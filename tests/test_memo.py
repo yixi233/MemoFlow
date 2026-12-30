@@ -166,6 +166,173 @@ class MemoTests(unittest.TestCase):
         self.assertEqual(snapshot(self.db)["schema_version"], 2)
         self.assertEqual(list(self.folder.glob("*before-v2*")), [])
 
+    def test_list_and_restore_trash(self):
+        cid = self.api.add_category("临时")
+        first = self.api.add_item(cid, "第一条", "star")
+        second = self.api.add_item(2, "第二条")
+        self.api.save_note(first, "原备注")
+        self.api.act(first, "pin")
+        self.api.act(first, "delete")
+        self.api.act(second, "delete")
+        self.assertEqual([r["id"] for r in self.api.list_trash()], [second, first])
+        self.assertEqual(self.counts(), [0] * 5)
+        self.api.restore_trash(second)
+        self.assertEqual(self.counts()[1], 1)
+        self.api.delete_category(cid)
+        self.api.restore_trash(first)
+        row = self.api.get_view(4)["items"][0]
+        self.assertEqual((row["note"], row["is_pinned"], row["icon"]), ("原备注", 1, "star"))
+        self.assertEqual(self.counts(), [0, 1, 0, 1])
+        self.assertEqual(self.api.list_trash(), [])
+
+    def test_purge_and_empty_invalidate_only_related_tokens(self):
+        a, b, c = [self.api.add_item(1, x) for x in "甲乙丙"]
+        other = self.api.act(c, "complete")
+        ta, tb = self.api.act(a, "delete"), self.api.act(b, "delete")
+        with self.assertRaises(ValueError):
+            self.api.purge_item(c)
+        self.assertEqual(self.api.purge_item(a), [a])
+        self.assertEqual(len(snapshot(self.db)["items"]), 2)
+        with self.assertRaises(ValueError):
+            self.api.undo(ta)
+        self.assertEqual(self.api.empty_trash(), [b])
+        with self.assertRaises(ValueError):
+            self.api.undo(tb)
+        self.api.undo(other)
+        self.assertEqual([i["id"] for i in snapshot(self.db)["items"]], [c])
+
+    def test_search(self):
+        custom = self.api.add_category("旅行")
+        a = self.api.add_item(custom, "Meet 花店")
+        b = self.api.add_item(3, "回访")
+        self.api.save_note(b, "下周 mEET 花店 100%_")
+        self.api.act(b, "complete")
+        self.api.act(self.api.add_item(1, "MEET"), "delete")
+        results = self.api.search(" meet ")
+        self.assertEqual([x["id"] for x in results], [a, b])
+        self.assertEqual(results[0]["category"], "旅行")
+        self.assertTrue(results[0]["title_hit"])
+        self.assertEqual(results[1]["status"], "done")
+        self.assertIn("花店", results[1]["note"])
+        self.assertTrue(results[1]["note_hit"])
+        self.assertEqual(len(self.api.search("花店")), 2)
+        self.assertEqual(len(self.api.search("%_")), 1)
+        self.assertEqual(self.api.search(" "), [])
+
+    def select_json(self, data):
+        path = self.folder / "换机.json"
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+        self.window.create_file_dialog.return_value = (str(path),)
+        return self.api.prepare_import()
+
+    def test_import_roundtrip_and_online_backup(self):
+        cid = self.api.add_category("出行", "trip", "rose")
+        a = self.api.add_item(cid, "查车次", "calendar")
+        self.api.save_note(a, "靠窗")
+        self.api.act(a, "pin")
+        self.api.act(self.api.add_item(1, "完成"), "complete")
+        self.api.act(self.api.add_item(2, "删除"), "delete")
+        expected = snapshot(self.db)
+        path = self.folder / "导出.json"
+        self.window.create_file_dialog.return_value = str(path)
+        self.api.export("json")
+        old = self.api.act(self.api.add_item(1, "本机记录"), "delete")
+        before = snapshot(self.db)
+        plan = self.api.prepare_import()
+        self.assertEqual(self.window.create_file_dialog.call_args.args[0], webview.FileDialog.OPEN)
+        self.assertEqual((plan["items"], plan["deleted"]), (3, 1))
+        path.write_text("{}", encoding="utf-8")  # 确认时不能再读未经校验的新内容
+        self.api.set_theme("dark")
+        name = self.api.confirm_import(plan["token"])
+        self.assertRegex(name, r"^memo_flow-before-import-\d{8}-\d{6}-\d{6}\.db$")
+        with closing(sqlite3.connect(self.folder / name)) as db:
+            db.row_factory = sqlite3.Row
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            for table in ("items", "categories"):
+                rows = [dict(r) for r in db.execute("SELECT * FROM " + table + " ORDER BY id")]
+                self.assertEqual(rows, sorted(before[table], key=lambda r: r["id"]))
+        for key in ("items", "categories", "schema_version"):
+            self.assertEqual(snapshot(self.db)[key], expected[key])
+        with self.assertRaises(ValueError):
+            self.api.undo(old)
+        with self.assertRaises(ValueError):
+            self.api.confirm_import(plan["token"])
+        self.assertIn("dark", (self.folder / "appearance.json").read_text())
+        self.assertEqual(self.counts(), [0, 0, 0, 0, 1])
+
+    def test_invalid_import_preserves_exact_bytes(self):
+        self.api.add_item(1, "数据不能丢")
+        self.api.add_category("Worklist")
+        original = self.path.read_bytes()
+        for bad in ("{", "[]", "null", '{"items":[],"items":[]}', {"schema_version": 2}):
+            with self.assertRaises(ValueError):
+                self.select_json(bad)
+            self.assertEqual(self.path.read_bytes(), original)
+        for change in [
+            lambda d: d.update(schema_version=3), lambda d: d.update(schema_version=True),
+            lambda d: d["categories"].pop(1), lambda d: d.update(items={}),
+            lambda d: d["categories"][0].update(name=" "),
+            lambda d: d["categories"][1].update(name="wORKlist"),
+            lambda d: d["categories"][1].update(system_key="idea"),
+            lambda d: d["categories"][1].update(theme="invalid"),
+            lambda d: d["categories"][1].update(icon="invalid"),
+            lambda d: d["items"].append(d["items"][0]),
+            lambda d: d["items"][0].update(category_id=888),
+            lambda d: d["items"][0].update(content="　 "),
+            lambda d: d["items"][0].update(status="done"),
+            lambda d: d["items"][0].update(completed_at=utc_now()),
+            lambda d: d["items"][0].update(icon="unknown"),
+            lambda d: d["items"][0].update(created_at="not-a-date"),
+            lambda d: d["items"][0].update(extra_meta="{"),
+            lambda d: d["items"][0].update(is_pinned=True),
+            lambda d: d["items"][0].pop("note"),
+        ]:
+            data = snapshot(self.db)
+            change(data)
+            with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(ValueError):
+                self.select_json(data)
+            self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse(list(self.folder.glob("*before-import*")))
+
+    def test_cancel_or_failed_import(self):
+        initial = snapshot(self.db)
+        token = self.api.act(self.api.add_item(1, "本机卡片"), "complete")
+        before = self.path.read_bytes()
+        self.window.create_file_dialog.return_value = None
+        self.assertIsNone(self.api.prepare_import())
+        self.window.create_file_dialog.return_value = str(self.path)
+        with self.assertRaises(ValueError):
+            self.api.prepare_import()
+        key = self.select_json(initial)["token"]
+        self.api.cancel_import(key)
+        with self.assertRaises(ValueError):
+            self.api.confirm_import(key)
+        key = self.select_json(initial)["token"]
+        with patch.object(Database, "_backup", side_effect=OSError), self.assertRaises(ValueError):
+            self.api.confirm_import(key)
+        self.assertEqual(self.path.read_bytes(), before)
+        key = self.select_json(initial)["token"]
+        with patch("backend.restore.insert_rows", side_effect=sqlite3.IntegrityError), self.assertRaises(ValueError):
+            self.api.confirm_import(key)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.api.undo(token)
+        self.assertEqual(self.counts()[0], 1)
+
+    def test_import_legacy_snapshot_and_deleted_history(self):
+        i = self.api.add_item(1, "历史")
+        self.api.act(i, "complete")
+        data = snapshot(self.db)
+        data["schema_version"] = 1
+        for cat in data["categories"]:
+            del cat["icon"], cat["theme"]
+        del data["items"][0]["icon"]
+        data["items"][0]["deleted_at"] = utc_now()
+        self.api.confirm_import(self.select_json(data)["token"])
+        self.assertEqual(self.api.get_view(done=True)["items"], [])
+        self.api.restore_trash(i)
+        self.assertEqual(self.api.get_view(done=True)["items"][0]["id"], i)
+        self.assertEqual(snapshot(self.db)["schema_version"], 2)
+
     def test_exports(self):
         item = self.api.add_item(2, "提交", "code")
         self.api.save_note(item, "第一行\n第二行")

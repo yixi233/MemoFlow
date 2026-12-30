@@ -372,7 +372,7 @@ dialog form button { height: 36px; padding: 0 15px; }
 
 /* 滑动时锁定水平方向，保留纵向滚动和备注选择。 */
 .face { touch-action: pan-y; }
-.editor { touch-action: auto; }
+.editor { touch-action: auto; cursor: text; }
 .card.is-dragging, .card.is-dragging summary, #category-list.dragging button { cursor: grabbing; }
 .card.is-revealed .more, .card.is-dragging .more { visibility: hidden; }
 .card.is-revealed .face { cursor: pointer; }

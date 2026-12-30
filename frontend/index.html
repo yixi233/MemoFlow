@@ -10,6 +10,8 @@
   <script defer src="icons.js"></script>
   <script defer src="gestures.js"></script>
   <script defer src="editing.js"></script>
+  <link rel="stylesheet" href="library.css">
+  <script defer src="library.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -21,6 +23,8 @@
       </symbol>
       <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
       <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+      <symbol id="lens" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="import-icon" viewBox="0 0 24 24"><path d="M3 16v4h18v-4M12 15V3M7 8l5-5 5 5"/></symbol>
       <symbol id="history" viewBox="0 0 24 24">
         <path d="M3 5v5h5M3.4 10A9 9 0 1 1 5 17M12 7v5l3 2"/>
       </symbol>
@@ -108,10 +112,28 @@
 
     <div class="heading">
       <h1 id="view-title">我的备忘</h1>
+      <button id="search-open" class="glass icon-btn" title="搜索全部备忘（Ctrl + F）" aria-label="搜索全部备忘"><svg><use href="#lens"/></svg></button>
       <button id="history-toggle" class="glass" aria-pressed="false">
         <svg><use href="#history"/></svg><span>已完成</span>
       </button>
     </div>
+
+    <section id="library" hidden aria-labelledby="library-heading">
+      <div class="heading">
+        <h1 id="library-heading">搜索备忘</h1>
+        <button id="library-back" class="glass"><svg><use href="#undo-icon"/></svg>返回</button>
+      </div>
+      <div id="find-box">
+        <svg><use href="#lens"/></svg>
+        <input id="query" placeholder="搜索标题或备注…" autocomplete="off" aria-label="搜索标题或备注" spellcheck="false">
+        <button class="icon-btn" id="clear-query" aria-label="清除关键词" hidden><svg><use href="#close"/></svg></button>
+      </div>
+      <div class="library-meta">
+        <span id="result-count" role="status"></span>
+        <button id="empty-trash" hidden>清空回收站</button>
+      </div>
+      <div id="matches" tabindex="0"></div>
+    </section>
 
     <nav class="categories" aria-label="备忘分类">
       <div id="category-list"></div>
@@ -155,8 +177,10 @@
         <button data-mode="light">浅色</button>
         <button data-mode="dark">深色</button>
       </div>
+      <button id="trash-open"><svg><use href="#bin"/></svg>最近删除</button>
       <button data-export="md">导出 Markdown</button>
       <button data-export="json">导出 JSON 备份</button>
+      <button id="import-open"><svg><use href="#import-icon"/></svg>从 JSON 导入恢复</button>
       <button data-export="folder">打开本地数据文件夹</button>
     </section>
     <section id="picker" class="popup" hidden aria-label="场景图标">
@@ -238,6 +262,7 @@
 
   <dialog id="confirm-dialog" aria-labelledby="confirm-heading" aria-describedby="confirm-message">
     <h2 id="confirm-heading">删除这条备忘？</h2>
+    <div id="import-info" hidden><strong></strong><span></span></div>
     <p id="confirm-message">删除分类后将保留其中的备忘。</p>
     <form method="dialog">
       <button value="cancel" autofocus>取消</button>

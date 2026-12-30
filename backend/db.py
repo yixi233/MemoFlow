@@ -82,9 +82,10 @@ class Database:
                     ("home", "mint", "life"), ("clock", "slate", "later")])
             db.execute("""CREATE INDEX IF NOT EXISTS idx_open_category ON items(category_id)
                           WHERE status='active' AND deleted_at IS NULL""")
-            db.execute("PRAGMA user_version=2")
+            if version < 2:
+                db.execute("PRAGMA user_version=2")
 
-    def _backup(self, db):
+    def _backup(self, db, reason="v2"):
         # SQLite 在线备份也包含 WAL 中尚未合并的事务。失败时不继续迁移。
         fd, temp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
         os.close(fd)
@@ -94,7 +95,9 @@ class Database:
                 if target.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                     raise RuntimeError("旧库备份校验失败")
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            os.replace(temp, self.path.with_name(f"memo_flow-before-v2-{stamp}.db"))
+            target_path = self.path.with_name(f"memo_flow-before-{reason}-{stamp}.db")
+            os.replace(temp, target_path)
+            return target_path
         finally:
             Path(temp).unlink(missing_ok=True)
 

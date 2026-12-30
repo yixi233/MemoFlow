@@ -18,6 +18,7 @@
       return;
     }
     clearTimeout(toastTimer);
+    toast.title = text;
     toast.textContent = text;
     toast.hidden = false;
     toastTimer = setTimeout(() => { toast.hidden = true; }, 2600);
@@ -90,7 +91,16 @@
     });
   }
 
-  function confirmDelete(title, detail) {
+  function confirmDelete(title, detail, action = '删除', plan = null) {
+    const ok = $('#confirm-dialog button[value="delete"]');
+    ok.textContent = action;
+    ok.className = plan ? 'primary' : 'danger';
+    $('#import-info').hidden = !plan;
+    if (plan) {
+      $('#import-info strong').textContent = plan.name;
+      $('#import-info span').textContent = plan.categories + ' 个分类 · ' + plan.items +
+        ' 条备忘（含最近删除 ' + plan.deleted + ' 条）';
+    }
     $('#confirm-heading').textContent = title;
     $('#confirm-message').textContent = detail;
     return new Promise(resolve => {
@@ -129,7 +139,7 @@
 
 
   const gestures = bindGestures({
-    list, busy:()=>busy, locked:()=>busy || history || !!popup, perform,
+    list, busy:()=>busy, locked:()=>busy || history || !!popup || library.active(), perform,
     collapse(card) {
       // 先让编辑器完成失焦校验，再按原有队列保存。写入失败时保留展开状态。
       const active = document.activeElement;
@@ -584,7 +594,7 @@
     }
     const id = Number(card.dataset.id);
     const label = target ? "已移至「" + target.name + "」" : actionLabels[action];
-    const step = {label,done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
+    const step = {id,label,done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
     change(async () => {
       try {
         let motion = Promise.resolve();
@@ -615,8 +625,52 @@
     },card);
   }
 
+  const library = bindLibrary({
+    api:()=>api, change, busy:()=>busy || !api, closePanel, resetGestures:gestures.reset,
+    confirm:confirmDelete, message, report, refresh:()=>render(),
+    invalidate(ids) {
+      const removed = new Set(ids);
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (removed.has(stack[i].id)) stack.splice(i,1);
+      }
+      displayUndo();
+    },
+    async locate(row) {
+      await render(row.category_id, row.status === 'done', true);
+      const card = $('[data-id="' + row.id + '"]',list);
+      if (!card) return message('备忘已变化，请重新搜索');
+      if (row.note_hit) $('details',card).open = true;
+      const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+      card.scrollIntoView({block:'center',behavior});
+      card.classList.add('located');
+      setTimeout(()=>card.classList.remove('located'),1800);
+    },
+    async afterImport() {
+      stack.length = 0;
+      displayUndo();
+      list.replaceChildren();
+      drafts.clear();
+      chosen = '';
+      dismissed = false;
+      input.value = '';
+      refreshPick();
+      await render(null,false,true);
+      input.focus();
+    }
+  });
+
   document.addEventListener('keydown', e=>{
-    if (e.isComposing || manager.open || confirmBox.open || moveDialog.open) return;
+    const find = e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='f';
+    if (find) e.preventDefault();
+    if (e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]')) return;
+    if (find) { if (!e.repeat) library.search(); return; }
+    if (library.active()) {
+      if (e.key === 'Escape' && !busy) {
+        if (popup) closePanel();
+        else library.leave();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       if (popup) { const button = opener; closePanel(); button.focus(); return; }
       if (gestures.close()) return;

@@ -8,8 +8,7 @@ from .db import utc_now
 from .exports import export_data
 from .preferences import write_theme
 
-ICONS = set("bulb pen book photo star case code calendar alert receipt cart parcel home tools meal chat coffee gift game trip tag clock".split())
-THEMES = {"iris", "blue", "mint", "slate", "rose", "amber"}
+from .restore import ICONS, THEMES, choose_snapshot, replace_snapshot
 
 
 def _icon(value):
@@ -37,6 +36,7 @@ class MemoAPI:
         self._window_lock = Lock()
         self._history_lock = Lock()
         self._undo = OrderedDict()
+        self._prepared = None
 
     def _bind_window(self, window):
         self._window = window
@@ -219,6 +219,89 @@ class MemoAPI:
                 self._update(db, item_id, delta)
             del self._undo[token]
             return {"id": item_id, "category": original}
+
+    def search(self, query):
+        if not isinstance(query, str) or not query.strip():
+            return []
+        query = query.strip()
+        with self._db.connect() as db:
+            # instr 按字面匹配，百分号和下划线不作为通配符。
+            return [dict(row) for row in db.execute("""
+                SELECT i.id,i.category_id,i.content,i.status,i.icon,c.name AS category,
+                       c.theme,c.icon AS category_icon,
+                       instr(lower(i.content),lower(:q)) AS title_hit,
+                       instr(lower(i.note),lower(:q)) AS note_hit,
+                       CASE WHEN instr(lower(i.note),lower(:q))>0 THEN i.note ELSE '' END AS note
+                  FROM items i JOIN categories c ON c.id=i.category_id
+                 WHERE i.deleted_at IS NULL AND (title_hit>0 OR note_hit>0)
+                 ORDER BY (i.status='active') DESC,(title_hit>0) DESC,i.updated_at DESC,i.id DESC
+                """, {"q": query})]
+
+    def list_trash(self):
+        with self._db.connect() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT i.id,i.category_id,i.content,i.note,i.status,i.deleted_at,
+                       COALESCE(c.name,'以后再说') AS category,c.theme,c.icon AS category_icon
+                FROM items i LEFT JOIN categories c ON c.id=i.category_id
+                WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC,i.id DESC""")]
+
+    def _invalidate(self, ids):
+        for token, entry in list(self._undo.items()):
+            if entry[0] in ids:
+                del self._undo[token]
+        return sorted(ids)
+
+    def restore_trash(self, item_id):
+        with self._history_lock:
+            with self._db.connect(write=True) as db:
+                _check_change(db.execute("""UPDATE items SET deleted_at=NULL,
+                    category_id=COALESCE((SELECT id FROM categories WHERE id=items.category_id),
+                                         (SELECT id FROM categories WHERE system_key='later'))
+                    WHERE id=? AND deleted_at IS NOT NULL""", (item_id,)))
+            return self._invalidate({item_id})
+
+    def purge_item(self, item_id):
+        with self._history_lock:
+            with self._db.connect(write=True) as db:
+                _check_change(db.execute("DELETE FROM items WHERE id=? AND deleted_at IS NOT NULL",
+                                         (item_id,)))
+            return self._invalidate({item_id})
+
+    def empty_trash(self):
+        with self._history_lock:
+            with self._db.connect(write=True) as db:
+                ids = {r[0] for r in db.execute("SELECT id FROM items WHERE deleted_at IS NOT NULL")}
+                db.execute("DELETE FROM items WHERE deleted_at IS NOT NULL")
+            return self._invalidate(ids)
+
+    def prepare_import(self):
+        # 前端只能发起选择和提交一次性确认码，不能提供文件路径或替换数据。
+        with self._history_lock:
+            self._prepared = None
+            selected = choose_snapshot(self._window)
+            if not selected:
+                return None
+            name, data = selected
+            categories, items = data
+            token = token_hex(24)
+            self._prepared = (token, data)
+            return {"token": token, "name": name, "categories": len(categories),
+                    "items": len(items), "deleted": sum(i["deleted_at"] is not None for i in items)}
+
+    def cancel_import(self, token):
+        with self._history_lock:
+            if self._prepared and token == self._prepared[0]:
+                self._prepared = None
+
+    def confirm_import(self, token):
+        with self._history_lock:
+            if not self._prepared or self._prepared[0] != token:
+                raise ValueError("恢复确认已失效，请重新选择备份文件")
+            _, data = self._prepared
+            self._prepared = None
+            backup = replace_snapshot(self._db, data)
+            self._undo.clear()
+            return backup
 
     def export(self, kind):
         return export_data(self._db, self._window, kind)

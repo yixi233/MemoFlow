@@ -51,7 +51,7 @@
 3. 左滑或点击卡片「⋯」打开「移动到」，选择其他分类。撤回可恢复原分类及排序。删除自定义分类时，记录仍移入「以后再说」。
 4. 分类栏「＋」打开管理窗口，点击自定义分类旁的「编辑」，修改名称、图标或配色。保存后保留原有 ID 和关联卡片。
 
-[标题编辑](docs/previews/v0.3.1/02-title.png) · [移动与撤回](docs/previews/v0.3.1/03-move-undo.png) · [分类编辑](docs/previews/v0.3.1/04-category.png)
+![标题编辑](docs/previews/v0.3.1/02-title.png) ·! [移动与撤回](docs/previews/v0.3.1/03-move-undo.png) · ![分类编辑](docs/previews/v0.3.1/04-category.png)
 
 ## 安装与升级
 

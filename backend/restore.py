@@ -7,12 +7,14 @@ from pathlib import Path
 
 import webview
 
+from .rhythm import valid_due
+
 ICONS = set("bulb pen book photo star case code calendar alert receipt cart parcel home tools meal chat coffee gift game trip tag clock".split())
 THEMES = {"iris", "blue", "mint", "slate", "rose", "amber"}
 
 CATEGORY = ('id', 'name', 'system_key', 'sort_order', 'icon', 'theme')
 ITEM = ('id', 'category_id', 'content', 'note', 'status', 'is_pinned', 'sort_order',
-        'created_at', 'updated_at', 'completed_at', 'extra_meta', 'icon', 'deleted_at')
+        'created_at', 'updated_at', 'completed_at', 'extra_meta', 'icon', 'deleted_at', 'due_date')
 DEFAULTS = {'idea': ('bulb', 'iris'), 'work': ('case', 'blue'),
             'life': ('home', 'mint'), 'later': ('clock', 'slate')}
 
@@ -69,7 +71,7 @@ def check_row(row, fields, ids, label):
 def validate(data):
     require(isinstance(data, dict), "备份应为 JSON 对象")
     version = data.get("schema_version")
-    require(type(version) is int and version in (1, 2), "备份版本缺失或不兼容，请使用版本 1 或 2")
+    require(type(version) is int and version in (1, 2, 3), "备份版本缺失或不兼容，请使用版本 1、2 或 3")
     if "exported_at" in data:
         require(timestamp(data["exported_at"]), "导出时间格式错误")
     categories, items = data.get("categories"), data.get("items")
@@ -103,7 +105,10 @@ def validate(data):
         if version == 1:
             row.setdefault("icon", "")
             row.setdefault("deleted_at", None)
+        if version < 3:
+            row.setdefault("due_date", None)
         check_row(row, ITEM, item_ids, label)
+        require(valid_due(row["due_date"]), label + "截止日期无效，应为 YYYY-MM-DD 或空值")
         require(type(row["category_id"]) is int and row["category_id"] in ids, label + "分类不存在")
         require(text_ok(row["content"]) and row["content"].strip(), label + "标题不能为空")
         require(text_ok(row["note"]), label + "备注格式错误")

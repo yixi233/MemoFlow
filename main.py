@@ -20,7 +20,16 @@ def main():
     # __file__ 指向源码或打包资源目录，用户数据始终单独保存。
     frontend = Path(__file__).resolve().parent / "frontend"
     data = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "MemoFlow"
-    api = MemoAPI(Database(data / "memo_flow.db"))
+    try:
+        api = MemoAPI(Database(data / "memo_flow.db"))
+    except Exception as exc:
+        # --windowed 没有控制台，必须在创建 WebView 前报告失败。
+        if os.name != "nt":
+            raise
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            None, f"无法安全打开数据库，已停止启动。\n{exc}\n\n数据目录：{data}", "MemoFlow", 0x10)
+        return
 
     theme = read_theme(data)
     index = frontend / "index.html"

@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -45,8 +45,8 @@ class MemoTests(unittest.TestCase):
         self.assertEqual(legacy, {k: row[k] for k in legacy})
         self.assertEqual(row["icon"], "")
         self.assertIsNone(row["deleted_at"])
-        self.assertEqual(snapshot(db)["schema_version"], 2)
-        backups = list(self.folder.glob("memo_flow-before-v2-*.db"))
+        self.assertEqual(snapshot(db)["schema_version"], 3)
+        backups = list(self.folder.glob("memo_flow-before-v3-*.db"))
         self.assertEqual(len(backups), 1)
         with closing(sqlite3.connect(backups[0])) as c:
             c.row_factory = sqlite3.Row
@@ -163,8 +163,8 @@ class MemoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.api.set_theme("unknown")
         self.assertEqual(read_theme(self.folder), "dark")
-        self.assertEqual(snapshot(self.db)["schema_version"], 2)
-        self.assertEqual(list(self.folder.glob("*before-v2*")), [])
+        self.assertEqual(snapshot(self.db)["schema_version"], 3)
+        self.assertEqual(list(self.folder.glob("*before-v3*")), [])
 
     def test_list_and_restore_trash(self):
         cid = self.api.add_category("临时")
@@ -229,6 +229,7 @@ class MemoTests(unittest.TestCase):
         cid = self.api.add_category("出行", "trip", "rose")
         a = self.api.add_item(cid, "查车次", "calendar")
         self.api.save_note(a, "靠窗")
+        self.api.set_due_date(a, "2028-02-29")
         self.api.act(a, "pin")
         self.api.act(self.api.add_item(1, "完成"), "complete")
         self.api.act(self.api.add_item(2, "删除"), "delete")
@@ -269,7 +270,7 @@ class MemoTests(unittest.TestCase):
                 self.select_json(bad)
             self.assertEqual(self.path.read_bytes(), original)
         for change in [
-            lambda d: d.update(schema_version=3), lambda d: d.update(schema_version=True),
+            lambda d: d.update(schema_version=4), lambda d: d.update(schema_version=True),
             lambda d: d["categories"].pop(1), lambda d: d.update(items={}),
             lambda d: d["categories"][0].update(name=" "),
             lambda d: d["categories"][1].update(name="wORKlist"),
@@ -286,6 +287,9 @@ class MemoTests(unittest.TestCase):
             lambda d: d["items"][0].update(extra_meta="{"),
             lambda d: d["items"][0].update(is_pinned=True),
             lambda d: d["items"][0].pop("note"),
+            lambda d: d["items"][0].pop("due_date"),
+            lambda d: d["items"][0].update(due_date="2026-02-29"),
+            lambda d: d["items"][0].update(due_date="20260101"),
         ]:
             data = snapshot(self.db)
             change(data)
@@ -325,13 +329,164 @@ class MemoTests(unittest.TestCase):
         data["schema_version"] = 1
         for cat in data["categories"]:
             del cat["icon"], cat["theme"]
-        del data["items"][0]["icon"]
+        del data["items"][0]["icon"], data["items"][0]["due_date"]
         data["items"][0]["deleted_at"] = utc_now()
         self.api.confirm_import(self.select_json(data)["token"])
         self.assertEqual(self.api.get_view(done=True)["items"], [])
         self.api.restore_trash(i)
         self.assertEqual(self.api.get_view(done=True)["items"][0]["id"], i)
-        self.assertEqual(snapshot(self.db)["schema_version"], 2)
+        self.assertEqual(snapshot(self.db)["schema_version"], 3)
+
+    def v2_database(self):
+        path = self.folder / "old-v2.db"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript(SCHEMA + """
+                ALTER TABLE categories ADD COLUMN icon TEXT NOT NULL DEFAULT 'tag';
+                ALTER TABLE categories ADD COLUMN theme TEXT NOT NULL DEFAULT 'iris';
+                ALTER TABLE items ADD COLUMN icon TEXT NOT NULL DEFAULT '';
+                ALTER TABLE items ADD COLUMN deleted_at TEXT;
+                PRAGMA user_version=2;""")
+            db.executemany("INSERT INTO categories(system_key,name) VALUES (?,?)", DEFAULTS)
+            db.execute("""INSERT INTO items(category_id,content,note,created_at,updated_at,
+                sort_order,icon,is_pinned) VALUES (2,'归档','明细',?,?,-8,'book',1)""",
+                       (utc_now(), utc_now()))
+        return path
+
+    def test_v2_migration_verified_and_once(self):
+        path = self.v2_database()
+        for _ in range(2):
+            data = snapshot(Database(path))
+        self.assertEqual(data["schema_version"], 3)
+        self.assertIsNone(data["items"][0].pop("due_date"))
+        backup, = self.folder.glob("memo_flow-before-v3-*.db")
+        self.assertRegex(backup.name, r"before-v3-\d{8}-\d{6}-\d{6}\.db$")
+        with closing(sqlite3.connect(backup)) as db:
+            db.row_factory = sqlite3.Row
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(dict(db.execute("SELECT * FROM items").fetchone()), data["items"][0])
+
+    def test_v2_backup_failure_and_future_db(self):
+        path = self.v2_database()
+        before = path.read_bytes()
+        with patch("backend.db.os.replace", side_effect=OSError), self.assertRaises(OSError):
+            Database(path)
+        self.assertEqual(path.read_bytes(), before)
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA user_version=4")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "更新版"):
+            Database(path)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_v2_quick_check_blocks_bad_copy(self):
+        path = self.v2_database()
+        before = path.read_bytes()
+        connect = sqlite3.connect
+
+        class BadBackup(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if sql == "PRAGMA quick_check":
+                    return super().execute("SELECT 'corrupt'")
+                return super().execute(sql, *args)
+
+        def open_db(name, **kwargs):
+            if str(name).endswith(".tmp"):
+                kwargs["factory"] = BadBackup
+            return connect(name, **kwargs)
+
+        with patch("backend.db.sqlite3.connect", side_effect=open_db):
+            with self.assertRaisesRegex(RuntimeError, "校验失败"):
+                Database(path)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(list(self.folder.glob("*before-v3*")))
+        self.assertFalse(list(self.folder.glob("*.tmp")))
+
+    def test_reorder_write_is_atomic(self):
+        a, b, c = [self.api.add_item(1, label) for label in "甲乙丙"]
+        with self.db.connect(write=True) as db:
+            db.execute("""CREATE TRIGGER stop_last BEFORE UPDATE OF sort_order ON items
+                       WHEN OLD.content='丙' BEGIN SELECT RAISE(ABORT,'中断末次写入'); END""")
+        before = self.path.read_bytes()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.api.reorder_items(1, [a, b, c])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual([i["id"] for i in self.api.get_view()["items"]], [c, b, a])
+
+    def test_due_date_and_export(self):
+        from backend.exports import markdown
+        i = self.api.add_item(1, "行程")
+        for value in ("2028-02-29", "2026-03-01", None):
+            self.api.set_due_date(i, value)
+            self.assertEqual(snapshot(self.db)["items"][0]["due_date"], value)
+        for bad in ("2026-02-29", "", "2026-1-01", "2026-01-04T09:00", 1, [], True):
+            with self.assertRaises(ValueError):
+                self.api.set_due_date(i, bad)
+        self.api.set_due_date(i, "2026-03-20")
+        self.api.act(i, "complete")
+        with self.assertRaises(ValueError):
+            self.api.set_due_date(i, None)
+        self.assertIn("截止 2026-03-20", markdown(snapshot(self.db)))
+        self.api.act(i, "restore")
+        self.api.act(i, "delete")
+        with self.assertRaises(ValueError):
+            self.api.set_due_date(i, None)
+        self.assertNotIn("截止", markdown(snapshot(self.db)))
+
+    def test_local_completion_counts(self):
+        today = date.today()
+        monday = today - timedelta(days=today.weekday())
+        for n, day in enumerate((today, monday, monday - timedelta(days=1), today)):
+            stamp = datetime.combine(day, time(0, 2)).astimezone(timezone.utc).isoformat()
+            i = self.api.add_item(n+1, "复盘")
+            with self.db.connect(write=True) as db:
+                db.execute("UPDATE items SET status='done',completed_at=?,deleted_at=? WHERE id=?",
+                           (stamp, stamp if n == 3 else None, i))
+        expected = {"today": 1 + int(today == monday), "week": 2}
+        self.assertEqual(self.api.completion_stats(), expected)
+        self.assertEqual(self.api.get_view(done=True)["stats"], expected)
+
+    def test_reorder_persistent_groups_and_add(self):
+        p, q, a, b = [self.api.add_item(1, name) for name in "甲乙丙丁"]
+        for i in (p, q):
+            self.api.act(i, "pin")
+        def order():
+            return [r["id"] for r in MemoAPI(Database(self.path)).get_view()["items"]]
+        self.assertEqual(order(), [q, p, b, a])
+        stamps = {r["id"]: r["updated_at"] for r in snapshot(self.db)["items"]}
+        self.api.reorder_items(1, [p, q, a, b])
+        self.assertEqual(order(), [p, q, a, b])
+        self.assertEqual(stamps, {r["id"]: r["updated_at"] for r in snapshot(self.db)["items"]})
+        c = self.api.add_item(1, "最新")
+        self.assertEqual(order(), [p, q, c, a, b])
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET sort_order=-80 WHERE id=?", (c,))
+        d = self.api.add_item(1, "再加")
+        self.assertEqual(order(), [p, q, d, c, a, b])
+
+    def test_reorder_rejects_invalid_or_stale(self):
+        p, a, b, done, trash = [self.api.add_item(1, name) for name in "甲乙丙丁戊"]
+        self.api.act(p, "pin")
+        self.api.act(done, "complete")
+        self.api.act(trash, "delete")
+        other = self.api.add_item(2, "跨分类")
+        before = self.path.read_bytes()
+        for ids in ([a, p, b], [], None, [p, a], [p, a, b, 9], [p, a, a], [True, a, b],
+                    [p, a, other], [p, a, done], [p, a, trash], [p, a, str(b)]):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                self.api.reorder_items(1, ids)
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_import_v2_snapshot(self):
+        i = self.api.add_item(2, "旧版", "calendar")
+        data = snapshot(self.db)
+        data["schema_version"] = 2
+        del data["items"][0]["due_date"]
+        self.api.set_due_date(i, "2028-08-01")
+        self.api.confirm_import(self.select_json(data)["token"])
+        row = snapshot(self.db)["items"][0]
+        self.assertIsNone(row["due_date"])
+        self.assertEqual(row["icon"], "calendar")
 
     def test_exports(self):
         item = self.api.add_item(2, "提交", "code")

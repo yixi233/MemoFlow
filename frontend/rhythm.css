@@ -1,0 +1,111 @@
+/* 手柄保留独立命中区。展开或左滑时隐藏，正文仍可点选、滚动、编辑。 */
+.grip {
+  flex: none; margin: calc(var(--row)/2 - 21px) -7px 0 -11px;
+  width: 22px; height: 42px; touch-action: none; cursor: grab;
+  color: var(--ring); user-select: none;
+}
+.grip svg { width: 11px; height: 18px; stroke-width: 3; }
+.grip:hover, .grip:focus-visible, .sorting .grip { color: var(--accent); }
+#items:has(details[open],.is-revealed) .grip { visibility: hidden; }
+[data-view=done] :is(.grip,.due-button) { display: none; }
+#items:not(:has(.is-pinned ~ .is-pinned)) .is-pinned .grip,
+#items:not(:has(.card:not(.is-pinned) ~ .card:not(.is-pinned))) .card:not(.is-pinned) .grip {
+  visibility: hidden;
+}
+#feed:has(.reordering) { overflow-anchor: none; }
+.reordering, .reordering * { user-select: none; cursor: grabbing; }
+.reordering .sorting {
+  z-index: 3; box-shadow: 0 0 0 1.5px var(--accent), 0 9px 20px #392c8333;
+}
+.sorting .face { background: var(--solid); }
+.sorting .grip { cursor: grabbing; }
+.due-badge, .due-button {
+  display: inline-flex; gap: 4px; align-items: center; white-space: nowrap;
+}
+.due-badge { color: var(--tone); font-variant-numeric: tabular-nums; }
+.due-badge.near {
+  padding: 1px 6px; border-radius: 6px; font-weight: 550;
+  background: color-mix(in srgb,var(--tone) 10%,transparent);
+}
+.due-badge svg { width: 13px; height: 13px; }
+.is-stale:has(.due-badge:not([hidden])) .has-note { flex: 0 0 14px; min-width: 14px; }
+.is-stale:has(.due-badge:not([hidden])) .has-note span { display: none; }
+.is-stale:has(.due-badge:not([hidden])) .pinned { font-size: 0; gap: 0; }
+.due-button {
+  color: var(--accent); background: var(--field); padding: 3px 7px; font-size: 12px;
+}
+.due-button svg { width: 14px; height: 14px; }
+.edit-tools button:hover { background: var(--tag); }
+#due-dialog { width: min(320px,92vw); }
+#due-caption { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#due-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+#due-presets button {
+  padding: 12px 10px; justify-content: space-between; background: var(--field);
+  border: 1px solid transparent; font-size: 13px; font-weight: 600;
+}
+#due-presets small { color: var(--sub); font-weight: 400; font-size: 11px; }
+#due-presets button:hover, #due-presets button[aria-pressed=true] {
+  background: var(--tag); color: var(--accent); border-color: var(--ring);
+}
+#custom-due { display: grid; grid-template-columns: 1fr auto; }
+#custom-due label { grid-column: 1/-1; font-size: 12px; color: var(--sub); }
+#due-input { background: var(--field); padding: 6px 10px; border-radius: 9px; min-width: 0; font-size: 14px; }
+#due-input::-webkit-calendar-picker-indicator { cursor: pointer; }
+#clear-due { color: var(--accent); font-size: 13px; margin: 14px auto 0; padding: 4px 9px; }
+#clear-due:disabled { color: var(--muted); }
+#archive-caption {
+  display: flex; align-items: center; gap: 12px; margin: 2px var(--pad) 0;
+  border-radius: var(--radius); font-size: 13px; padding: 11px 14px;
+}
+#archive-caption b { color: var(--accent); font-size: 18px; font-variant-numeric: tabular-nums; }
+#archive-caption span:last-child { border-left: 1px solid var(--ring); padding-left: 12px; }
+.stat-check {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--tag); color: var(--accent);
+}
+.stat-check svg { stroke-width: 2.4; }
+#undo-bar.celebrate::before {
+  content: ""; width: 11px; height: 6px; border: solid #8aebc6; border-width: 0 0 2px 2px;
+  rotate: -45deg; margin: 0 0 3px 2px; flex: none;
+}
+#undo-bar.celebrate #progress { background: #8aebc6; }
+@media (prefers-reduced-motion: no-preference) {
+  #undo-bar.celebrate::before { animation: complete-tick .32s ease-out; }
+  @keyframes complete-tick { from { scale: .3; opacity: 0; } 70% { scale: 1.15; } }
+}
+@media (max-width: 365px) {
+  .edit-tools { gap: 3px; }
+  .edit-tools button { padding-inline: 4px; }
+  .collapse svg { display: none; }
+  .face { gap: 7px; }
+  #archive-caption { gap: 8px; padding-inline: 10px; }
+}
+
+#items.reordering { position: relative; }
+#items.reordering::before {
+  content: ""; position: absolute; inset-inline: 0; top: var(--slot-top);
+  height: var(--slot-height); box-sizing: border-box; border-radius: var(--radius);
+  border: 1px dashed var(--ring); background: color-mix(in srgb,var(--accent) 5%,transparent);
+  pointer-events: none;
+}
+
+/* 保持 DOM 原位，浮起时只改变视觉层。松手后恢复阴影和位置。 */
+[data-view=active] .face { cursor: pointer; }
+#items .sorting .face, #items .sorting summary { cursor: grabbing; }
+#items.reordering::before {
+  inset-inline: -4px; margin-top: -4px; height: calc(var(--slot-height) + 8px);
+  border-color: color-mix(in srgb,var(--accent) 55%,transparent);
+  border-radius: calc(var(--radius) + 4px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #items .card { transition: box-shadow 140ms ease, transform 140ms ease; }
+  #items .sorting { transform: translateY(-2px); }
+  #items.reordering .card:not(.sorting) { transition: translate 145ms ease-out; }
+}
+
+#gesture-hint { gap: clamp(10px,4vw,20px); }
+#gesture-hint .hold-hint {
+  padding: 0 14px; border-inline: 1px solid var(--line); color: var(--accent);
+}
+#app:not(:has(.is-pinned + .is-pinned, .card:not(.is-pinned) + .card:not(.is-pinned))) .hold-hint,
+#app:has(#items details[open], .is-revealed) .hold-hint { display: none; }

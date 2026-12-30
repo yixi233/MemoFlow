@@ -138,8 +138,27 @@
   }
 
 
+  const rhythm = bindRhythm((card,value) => change(async () => {
+    const stamp = await api.set_due_date(Number(card.dataset.id),value);
+    card.dataset.updated = Date.parse(stamp);
+    card.dataset.due = value || '';
+    updateDate(card);
+  },card));
+
+  const ordering = bindOrder({
+    list, feed, locked:()=>busy || history || !!popup || library.active(),
+    save:(ids,focus) => change(async () => {
+      try {
+        await api.reorder_items(current,ids);
+      } finally {
+        await render();
+        if (focus) $('#items [data-id="' + focus + '"] .grip')?.focus();
+      }
+    })
+  });
+
   const gestures = bindGestures({
-    list, busy:()=>busy, locked:()=>busy || history || !!popup || library.active(), perform,
+    list, ordering, busy:()=>busy, locked:()=>busy || history || !!popup || library.active() || ordering.active(), perform,
     collapse(card) {
       // 先让编辑器完成失焦校验，再按原有队列保存。写入失败时保留展开状态。
       const active = document.activeElement;
@@ -205,6 +224,7 @@
   }
 
   function updateDate(card) {
+    rhythm.paint(card,history);
     const time = $('time', card);
     time.textContent = formatTime(time.dateTime);
     const days = (Date.now() - Number(card.dataset.updated)) / 86400000;
@@ -222,12 +242,17 @@
     scene.setAttribute('aria-label',scene.title);
     scene.dataset.theme = Icons.shade(icon);
     scene.innerHTML = icon ? Icons.draw(icon) : '';
-    $('.change-icon',card).textContent = icon ? '修改场景图标' : '添加场景图标';
+    const button = $('.change-icon',card);
+    button.title = icon ? '修改场景图标' : '添加场景图标';
+    button.setAttribute('aria-label',button.title);
+    button.textContent = '图标';
   }
 
   function makeCard(item) {
     const card = clone('#item-template');
     card.dataset.id = item.id;
+    card.dataset.due = item.due_date || '';
+    $('.due-button',card).innerHTML = Icons.draw('calendar') + '截止日';
     card.dataset.updated = Date.parse(item.updated_at);
     $('.content', card).textContent = item.content;
     $('.title-input', card).value = item.content;
@@ -271,6 +296,7 @@
     $('#history-toggle span').textContent = done ? '返回' : '已完成';
     $('#history-toggle use').setAttribute('href', done ? '#undo-icon' : '#history');
     $('#archive-caption').hidden = !done;
+    if (done) rhythm.overview(view.stats);
     $('#gesture-hint').hidden = done || !rows.length || !!stack.length;
     $('#empty').hidden = !!rows.length;
     $('#empty h2').textContent = done ? '还没有完成记录' : '这里还是空的';
@@ -543,6 +569,7 @@
     $('#gesture-hint').hidden = !!stack.length || history || !list.children.length;
     if (!stack.length) return;
     const top = stack.at(-1);
+    bar.classList.toggle('celebrate',top.label === actionLabels.complete);
     $('#undo-title').title = top.label;
     $('#undo-title').textContent = top.label + (stack.length > 1 ? ' · ' + stack.length + ' 步可撤回' : '');
     $('#progress').style.transform = 'scaleX(1)';
@@ -550,7 +577,7 @@
     lastTick = performance.now();
     ticker = setInterval(() => {
       const now = performance.now();
-      if (!bar.matches(':hover') && !busy && !manager.open && !confirmBox.open && !moveDialog.open) {
+      if (!bar.matches(':hover') && !busy && !ordering.active() && !$('dialog[open]')) {
         remaining -= now - lastTick;
       }
       lastTick = now;
@@ -580,6 +607,7 @@
   const actionLabels = {complete:'已完成', delete:'已删除', restore:'已恢复'};
   function perform(card, action, target = null) {
     if (busy || !card.isConnected) return;
+    if (action === 'due' && !history) return rhythm.open(card);
     if (action === 'more') return gestures.toggle(card);
     if (action === 'move' && !target) {
       gestures.reset();
@@ -727,6 +755,7 @@
   // 跨日或超过七天时只刷新时间标签，不重建输入框。
   function refreshDates() {
     for (const card of list.children) updateDate(card);
+    if (history && !busy) api.completion_stats().then(rhythm.overview).catch(report);
   }
   setInterval(refreshDates, 60000);
   window.addEventListener('focus', refreshDates);

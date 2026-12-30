@@ -1,11 +1,28 @@
 'use strict';
 
-function bindGestures({list, busy, locked, perform, collapse, save}) {
+function bindGestures({list, ordering, busy, locked, perform, collapse, save}) {
   const $ = (selector, root) => root.querySelector(selector);
   // 只变换 .face，底层操作区保持固定，宽度随按钮文案实际测量。
   const THRESHOLD = 80, SLOP = 7;
   let revealed = null, drag = null, wheel = null, wheelTimer, clickGuard;
-  let tap = null;
+  let tap = null, holdTimer, eligiblePress;
+  const HOLD_MS = 200;
+
+  function disarm() {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+  }
+
+  function arm(state) {
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      if (drag !== state || state.axis || locked() || !getSelection().isCollapsed) return;
+      // 本次按压只有一个拥有者。单卡组或已失效的按压仍走普通点击。
+      if (!ordering.begin(state.card,state.id,state.y,true)) return;
+      drag = null;
+      clickGuard = state.card;
+    },HOLD_MS);
+  }
   const control = 'button,input,textarea,select,a,[contenteditable]';
   const widthOf = card => $('.actions', card).offsetWidth;
   const translate = (card, dx) => card.style.setProperty('--dx', dx + 'px');
@@ -49,6 +66,7 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
   }
 
   function cancelGesture() {
+    disarm();
     clearTimeout(wheelTimer);
     for (const s of [drag, wheel]) {
       if (s) settle(s.card, s.wasOpen);
@@ -63,6 +81,10 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
   }
 
   document.addEventListener('pointerdown', e => {
+    disarm();
+    // 在关闭浮层 / 左滑槽之前判断。如果这次按下只是收起操作，不计入排序。
+    eligiblePress = e.isPrimary && e.button === 0 && list.contains(e.target) &&
+      !ordering.blocked() && !ordering.active() ? e.pointerId : null;
     tap = null;
     clickGuard = null;
     if (wheel) cancelGesture();
@@ -70,7 +92,11 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
   }, true);
 
   list.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || drag || e.shiftKey || e.target.closest(control)) return;
+    if (!e.isPrimary || e.button !== 0 || drag || e.shiftKey) return;
+    const handle = e.target.closest('.grip');
+    if (handle && e.pointerId === eligiblePress &&
+        ordering.begin(handle,e.pointerId,e.clientY)) e.preventDefault();
+    if (e.target.closest(control)) return;
     const card = e.target.closest('.card');
     if (!card) return;
     // 仅空白处起按可收起。输入框拖选或调整 textarea 高度后，
@@ -82,6 +108,7 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
     if (locked() || !getSelection().isCollapsed || !e.target.closest('.face')) return;
     cancelGesture();
     drag = {...begin(card), id:e.pointerId, x:e.clientX, y:e.clientY, axis:null};
+    if (e.pointerId === eligiblePress && !drag.wasOpen) arm(drag);
   });
 
   function checkTap(e) {
@@ -96,6 +123,7 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.axis) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < SLOP) return;
+      disarm();
       drag.axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
       if (drag.axis === 'x') drag.card.setPointerCapture(e.pointerId);
     }
@@ -111,6 +139,7 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
       tap.released = tap.card.contains(e.target) && !e.target.closest(control);
     }
     if (drag?.id !== e.pointerId) return;
+    disarm();
     const state = drag;
     drag = null;
     if (!state.axis) {
@@ -132,7 +161,13 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
     tap = null;
     abortPointer(e);
   });
-  list.addEventListener('lostpointercapture', abortPointer);
+  list.addEventListener('lostpointercapture', e => {
+    if (drag?.axis === 'x' && e.target !== drag.card) return;
+    abortPointer(e);
+  });
+  list.parentElement.addEventListener('scroll',disarm,{passive:true});
+  window.addEventListener('resize',disarm);
+  window.addEventListener('keydown',disarm,true);
   window.addEventListener('blur', () => {
     tap = null;
     cancelGesture();
@@ -141,6 +176,7 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
 
   // 精确式触控板的双指横滑通常只发送 wheel 事件。
   list.addEventListener('wheel', e => {
+    disarm();
     if (locked() || drag || e.ctrlKey || e.target.closest('textarea')) return;
     if (e.target.closest('.card')?.querySelector('details[open]') || !getSelection().isCollapsed) return;
     if (!e.deltaX || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.3) return;
@@ -180,7 +216,12 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
     }
     const button = e.target.closest('[data-action]');
     if (button) return perform(card, button.dataset.action);
-    if (!$('details[open]', card)) return;
+    if (!$('details[open]', card)) {
+      // summary 自己处理正文单击，外侧留白补齐同样的展开行为。
+      if (e.target.closest('.face') && !e.target.closest(control + ',summary') &&
+          !locked() && getSelection().isCollapsed) $('details',card).open = true;
+      return;
+    }
     const closeButton = e.target.closest('.collapse');
     if (!closeButton && e.target.closest(control)) return;
     // 统一接管已展开时的 summary 默认激活，避免异步保存前原生折叠。
@@ -193,7 +234,7 @@ function bindGestures({list, busy, locked, perform, collapse, save}) {
 
 
   return {
-    reset() { cancelGesture(); settle(revealed); },
+    reset() { ordering.cancel(); cancelGesture(); settle(revealed); },
     toggle(card) {
       settle(card, revealed !== card);
       if (revealed) $('[data-action="pin"]', card).focus({preventScroll:true});

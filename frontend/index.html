@@ -12,6 +12,9 @@
   <script defer src="editing.js"></script>
   <link rel="stylesheet" href="library.css">
   <script defer src="library.js"></script>
+  <link rel="stylesheet" href="rhythm.css">
+  <script defer src="rhythm.js"></script>
+  <script defer src="reorder.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -145,7 +148,11 @@
       <input id="quick-input" aria-label="新备忘" placeholder="记下此刻的想法…" enterkeyhint="done" disabled>
       <button class="primary icon-btn" type="submit" aria-label="添加备忘" title="添加备忘（Enter）" disabled><svg><use href="#enter"/></svg></button>
     </form>
-    <div id="archive-caption" hidden>全部分类，按完成时间排列</div>
+    <div id="archive-caption" hidden aria-live="polite">
+      <span class="stat-check"><svg><use href="#check"/></svg></span>
+      <span>今日完成 <b id="today-count"></b> 项</span>
+      <span>本周完成 <b id="week-count"></b> 项</span>
+    </div>
 
     <section id="feed" aria-labelledby="view-title" tabindex="0">
       <ul id="items" aria-label="备忘列表"></ul>
@@ -164,7 +171,7 @@
       </div>
     </section>
     <footer id="bottom">
-      <div id="gesture-hint" hidden><span><svg class="left"><use href="#arrow"/></svg>左滑管理</span><span>右滑完成<svg><use href="#arrow"/></svg></span></div>
+      <div id="gesture-hint" hidden><span><svg class="left"><use href="#arrow"/></svg>左滑管理</span><span class="hold-hint">按住排序</span><span>右滑完成<svg><use href="#arrow"/></svg></span></div>
       <div id="undo-bar" hidden>
         <span id="undo-title" role="status"></span>
         <button id="undo" title="撤回上一步（Ctrl + Z）"><svg><use href="#undo-icon"/></svg>撤回</button>
@@ -200,6 +207,9 @@
         <button data-action="delete"><svg><use href="#bin"/></svg>删除</button>
       </div>
       <div class="face">
+        <button class="grip" title="拖动排序 · Alt + ↑ / ↓" aria-label="同组排序" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+          <svg viewBox="0 0 12 20" aria-hidden="true"><path d="M3 4h.01M9 4h.01M3 10h.01M9 10h.01M3 16h.01M9 16h.01"/></svg>
+        </button>
         <button class="scene" data-action="icon" aria-label="修改图标"></button>
         <div class="card-body">
           <input class="title-input" aria-label="编辑标题" autocomplete="off" spellcheck="false" enterkeyhint="done">
@@ -210,6 +220,7 @@
                 <span class="meta">
                   <span class="pinned" hidden><svg><use href="#pin"/></svg>置顶</span>
                   <span class="origin" hidden></span>
+                  <span class="due-badge" hidden></span>
                   <time></time>
                   <span class="has-note" hidden><svg><use href="#note"/></svg><span></span></span>
                   <span class="stale" hidden></span>
@@ -218,6 +229,7 @@
             </summary>
             <div class="edit-tools">
               <button class="change-icon" data-action="icon">设置场景图标</button>
+              <button class="due-button" data-action="due" aria-haspopup="dialog">截止日</button>
               <button class="collapse" aria-label="收起详情">收起<svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
             </div>
             <textarea class="editor" rows="2" aria-label="备注" placeholder="添加备注…" spellcheck="false"></textarea>
@@ -229,6 +241,21 @@
       </div>
     </li>
   </template>
+
+  <dialog id="due-dialog" aria-labelledby="due-title" aria-describedby="due-caption">
+    <div class="dialog-heading">
+      <h2 id="due-title">截止日期</h2>
+      <button class="icon-btn" id="cancel-due" aria-label="取消设置"><svg><use href="#close"/></svg></button>
+    </div>
+    <p id="due-caption"></p>
+    <div id="due-presets"></div>
+    <form id="custom-due">
+      <label for="due-input">自定义日期</label>
+      <input type="date" id="due-input" min="0001-01-01" max="9999-12-31" required>
+      <button class="primary" type="submit">确定</button>
+    </form>
+    <button id="clear-due">清除截止日期</button>
+  </dialog>
 
   <dialog id="move-dialog" aria-labelledby="move-title">
     <div class="dialog-heading">

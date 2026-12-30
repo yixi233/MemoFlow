@@ -53,11 +53,13 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise RuntimeError("数据库版本高于本程序，请使用更新版 MemoFlow")
             exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
-            if exists and version < 2:
-                self._backup(db)
+            if exists and version < 3:
+                path = self._backup(db, "v3")
+                if not path or not path.is_file() or not path.stat().st_size:
+                    raise RuntimeError("未生成可用的旧库备份，已停止升级")
             # 将建表、补字段、默认分类和版本号放在同一事务中。
             db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
             db.executemany(
@@ -69,7 +71,7 @@ class Database:
             additions = {
                 "categories": {"icon": "TEXT NOT NULL DEFAULT 'tag'",
                                "theme": "TEXT NOT NULL DEFAULT 'iris'"},
-                "items": {"icon": "TEXT NOT NULL DEFAULT ''", "deleted_at": "TEXT"},
+                "items": {"icon": "TEXT NOT NULL DEFAULT ''", "deleted_at": "TEXT", "due_date": "TEXT"},
             }
             for table, fields in additions.items():
                 present = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
@@ -82,10 +84,10 @@ class Database:
                     ("home", "mint", "life"), ("clock", "slate", "later")])
             db.execute("""CREATE INDEX IF NOT EXISTS idx_open_category ON items(category_id)
                           WHERE status='active' AND deleted_at IS NULL""")
-            if version < 2:
-                db.execute("PRAGMA user_version=2")
+            if version < 3:
+                db.execute("PRAGMA user_version=3")
 
-    def _backup(self, db, reason="v2"):
+    def _backup(self, db, reason):
         # SQLite 在线备份也包含 WAL 中尚未合并的事务。失败时不继续迁移。
         fd, temp = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
         os.close(fd)

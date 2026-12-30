@@ -5,6 +5,7 @@ from secrets import token_hex
 from threading import Event, Lock
 
 from .db import utc_now
+from .rhythm import valid_due, completion_stats
 from .exports import export_data
 from .preferences import write_theme
 
@@ -79,7 +80,15 @@ class MemoAPI:
                 rows = db.execute(sql + """status='active' AND category_id=?
                     ORDER BY is_pinned DESC,sort_order,id DESC""", (category_id,))
             items = [dict(row) for row in rows]
-        return {"categories": categories, "items": items, "category": category_id}
+        view = {"categories": categories, "items": items, "category": category_id}
+        if done:
+            view["stats"] = completion_stats(items)
+        return view
+
+    def completion_stats(self):
+        with self._db.connect() as db:
+            return completion_stats(db.execute("""
+                SELECT completed_at FROM items WHERE status='done' AND deleted_at IS NULL"""))
 
     def set_theme(self, theme):
         return write_theme(self._db.path.parent, theme)
@@ -129,14 +138,46 @@ class MemoAPI:
     def add_item(self, category_id, content, icon=""):
         now = utc_now()
         with self._db.connect(write=True) as db:
-            return db.execute("""INSERT INTO items(category_id,content,icon,created_at,updated_at)
-                VALUES(?,?,?,?,?)""", (category_id, _required(content), _icon(icon), now, now)).lastrowid
+            # 手排后首位可能不为 0。与普通区最小值同序，新增 ID 最大，
+            # ORDER BY sort_order, id DESC 保证新卡在普通区首位且不会整数下溢。
+            return db.execute("""INSERT INTO items(category_id,content,icon,created_at,updated_at,sort_order)
+                SELECT ?,?,?,?,?,COALESCE(MIN(sort_order),0) FROM items
+                WHERE category_id=? AND status='active' AND deleted_at IS NULL AND is_pinned=0""",
+                (category_id, _required(content), _icon(icon), now, now, category_id)).lastrowid
+
+    def reorder_items(self, category_id, ordered_ids):
+        """接收当前分类的完整可见顺序。禁止缺项、重复、跨分类或穿越置顶边界。"""
+        if (type(category_id) is not int or not isinstance(ordered_ids, list) or not ordered_ids
+                or any(type(i) is not int for i in ordered_ids)
+                or len(ordered_ids) != len(set(ordered_ids))):
+            raise ValueError("排序列表无效，请刷新重试")
+        with self._db.connect(write=True) as db:
+            rows = db.execute("""SELECT id,is_pinned FROM items
+                WHERE category_id=? AND status='active' AND deleted_at IS NULL
+                ORDER BY is_pinned DESC,sort_order,id DESC""", (category_id,)).fetchall()
+            pins = {r["id"]: r["is_pinned"] for r in rows}
+            if set(ordered_ids) != pins.keys():
+                raise ValueError("卡片已变化，请刷新后重新排序")
+            if [pins[i] for i in ordered_ids] != list(pins.values()):
+                raise ValueError("只能在置顶区或普通区内部排序")
+            # 只重编号发生变化的组，不刷新编辑时间或重置久置提醒。
+            cut = sum(pins.values())
+            original = list(pins)
+            for group in (slice(0, cut), slice(cut, None)):
+                if original[group] != ordered_ids[group]:
+                    db.executemany("UPDATE items SET sort_order=? WHERE id=?",
+                                   enumerate(ordered_ids[group]))
+
+    def set_due_date(self, item_id, due_date):
+        if not valid_due(due_date):
+            raise ValueError("请输入有效的截止日期（YYYY-MM-DD）或清除日期")
+        return self._edit(item_id, "due_date", due_date)
 
     def _edit(self, item_id, field, value):
         with self._db.connect(write=True) as db:
             # field 只取下方方法指定的常量。
             _check_change(db.execute(f"""UPDATE items SET
-                updated_at=CASE WHEN {field}<>? THEN ? ELSE updated_at END, {field}=?
+                updated_at=CASE WHEN {field} IS NOT ? THEN ? ELSE updated_at END, {field}=?
                 WHERE id=? AND status='active' AND deleted_at IS NULL""", (value, utc_now(), value, item_id)))
             return db.execute("SELECT updated_at FROM items WHERE id=?", (item_id,)).fetchone()[0]
 

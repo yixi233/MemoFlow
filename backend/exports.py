@@ -36,6 +36,8 @@ def markdown(data):
                 continue
             mark = "x" if item["status"] == "done" else " "
             title = _plain(item["content"]).replace("\n", "\n  ")
+            if item.get("due_date"):
+                title += f"  （截止 {item['due_date']}）"
             lines.append(f"- [{mark}] {title}")
             if item["note"]:
                 lines.extend("  > " + _plain(line) for line in item["note"].splitlines())

@@ -1,0 +1,636 @@
+'use strict';
+
+(() => {
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const app = $('#app'), list = $('#items'), feed = $('#feed');
+  const chips = $('#category-list'), input = $('#quick-input');
+  const manager = $('#categories-dialog'), nameField = $('#category-name');
+  const confirmBox = $('#confirm-dialog'), toast = $('#toast');
+  const clone = id => $(id).content.firstElementChild.cloneNode(true);
+  const drafts = new Map();
+  let api, categories = [], current, history = false, busy = false;
+  let toastTimer, saveTimer, pending = Promise.resolve();
+
+  function message(text) {
+    if (manager.open) {
+      $('#category-error').hidden = false;
+      $('#category-error').textContent = text;
+      return;
+    }
+    clearTimeout(toastTimer);
+    toast.textContent = text;
+    toast.hidden = false;
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 2600);
+  }
+
+  function report(error) {
+    console.error(error);
+    message(error.message || '操作失败，请重试');
+  }
+
+  // 写入按发生顺序执行。保存失败时保留草稿，阻止后续操作覆盖它。
+  function enqueue(task) {
+    const result = pending.then(task);
+    pending = result.catch(report);
+    return result;
+  }
+
+  async function flush() {
+    clearTimeout(saveTimer);
+    while (drafts.size) {
+      const [id, note] = drafts.entries().next().value;
+      const card = list.querySelector('[data-id="' + id + '"]');
+      try {
+        const saved = await api.save_note(id, note);
+        if (card) card.dataset.updated = Date.parse(saved);
+      } catch (error) {
+        if (card) $('.editor', card).setAttribute('aria-invalid', 'true');
+        throw new Error('备注未保存，请重试。' + error.message);
+      }
+      if (drafts.get(id) !== note) continue;
+      drafts.delete(id);
+      if (card) {
+        $('.editor', card).removeAttribute('aria-invalid');
+        noteSummary(card, note);
+        updateDate(card);
+      }
+    }
+  }
+
+  list.addEventListener('input', e => {
+    if (!e.target.matches('.editor')) return;
+    drafts.set(Number(e.target.closest('.card').dataset.id), e.target.value);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => enqueue(flush), 500);
+  });
+  list.addEventListener('focusout', e => {
+    if (e.target.matches('.editor') && drafts.size) enqueue(flush);
+  });
+
+  // 每次只允许一个改变列表的操作。备注回写不触发整个列表重绘。
+  function change(task, card = null) {
+    if (busy || !api) return;
+    busy = true;
+    enqueue(async () => {
+      try {
+        await flush();
+        await task();
+      } catch (error) {
+        if (card?.isConnected) gestures.settle(card);
+        throw error;
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
+  function confirmDelete(title, detail) {
+    $('#confirm-heading').textContent = title;
+    $('#confirm-message').textContent = detail;
+    return new Promise(resolve => {
+      // 直接处理提交，避免 WebView2 在窗口隐藏时延迟派发 close。
+      const form = $('form', confirmBox);
+      function finish(accepted) {
+        form.onsubmit = null;
+        confirmBox.oncancel = null;
+        confirmBox.close();
+        resolve(accepted);
+      }
+      form.onsubmit = e => {
+        e.preventDefault();
+        finish(e.submitter?.value === 'delete');
+      };
+      confirmBox.oncancel = e => {
+        e.preventDefault();
+        finish(false);
+      };
+      confirmBox.showModal();
+    });
+  }
+
+  function formatTime(value) {
+    const date = new Date(value), now = new Date();
+    const day = t => Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+    const days = (day(now) - day(date)) / 86400000;
+    if (days === 0 || days === 1) {
+      return (days ? '昨天 ' : '今天 ') + date.toLocaleTimeString('zh-CN', {
+        hour: '2-digit', minute: '2-digit', hour12: false
+      });
+    }
+    const year = date.getFullYear() === now.getFullYear() ? '' : date.getFullYear() + '年';
+    return year + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+  }
+
+
+  const gestures = bindGestures({
+    list, busy:()=>busy, locked:()=>busy || history || !!popup, perform,
+    save:()=>{ if (drafts.size) enqueue(flush); }
+  });
+  const themes = {iris:'鸢尾紫', blue:'晴空蓝', mint:'松石绿', rose:'玫瑰红', amber:'琥珀色', slate:'雾灰色'};
+  const categoryFor = id => categories.find(c => c.id === id);
+  let categoryIcon = 'tag', theme = 'iris';
+
+  function renderCategories() {
+    const custom = $('#custom-categories');
+    chips.replaceChildren();
+    custom.replaceChildren();
+    for (const category of categories) {
+      const button = document.createElement('button');
+      button.className = 'chip' + (category.system_key === 'later' ? ' quiet' : '');
+      button.dataset.id = category.id;
+      button.dataset.theme = category.theme;
+      button.title = category.name + (category.count ? ' · 未完成 ' + category.count + ' 条' : '');
+      button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-pressed', String(category.id === current));
+      const key = document.createElement('span');
+      key.className = 'chip-key';
+      key.innerHTML = Icons.draw(category.icon);
+      if (category.count) {
+        const count = document.createElement('b');
+        count.textContent = category.count > 99 ? '99+' : category.count;
+        key.append(count);
+      }
+      const label = document.createElement('span');
+      label.textContent = category.name;
+      button.append(key, label);
+      chips.append(button);
+      if (category.system_key === null) {
+        const row = clone('#category-row');
+        row.dataset.id = category.id;
+        const badge = document.createElement('i');
+        badge.dataset.theme = category.theme;
+        badge.innerHTML = Icons.draw(category.icon);
+        row.prepend(badge);
+        $('span', row).textContent = category.name;
+        $('button', row).setAttribute('aria-label', '删除分类 ' + category.name);
+        custom.append(row);
+      }
+    }
+    if (!history) $('[aria-pressed="true"]', chips)?.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+
+  function noteSummary(card, note) {
+    const el = $('.has-note', card);
+    el.hidden = !note.trim();
+    $('span', el).textContent = note.trim().replace(/\s+/g, ' ').slice(0, 80);
+    el.title = '包含备注';
+  }
+
+  function updateDate(card) {
+    const time = $('time', card);
+    time.textContent = formatTime(time.dateTime);
+    const days = (Date.now() - Number(card.dataset.updated)) / 86400000;
+    const stale = !history && categoryFor(current)?.system_key !== 'later' && days > 7;
+    card.classList.toggle('is-stale', stale);
+    $('.stale', card).hidden = !stale;
+    if (stale) $('.stale', card).textContent = '已搁置 ' + Math.floor(days) + ' 天';
+  }
+
+  function paintScene(card, icon) {
+    const scene = $('.scene',card);
+    card.dataset.icon = icon;
+    scene.hidden = !icon;
+    scene.title = Icons.label(icon) + ' · 修改图标';
+    scene.setAttribute('aria-label',scene.title);
+    scene.dataset.theme = Icons.shade(icon);
+    scene.innerHTML = icon ? Icons.draw(icon) : '';
+    $('.change-icon',card).textContent = icon ? '修改场景图标' : '添加场景图标';
+  }
+
+  function makeCard(item) {
+    const card = clone('#item-template');
+    card.dataset.id = item.id;
+    card.dataset.updated = Date.parse(item.updated_at);
+    $('.content', card).textContent = item.content;
+    $('.editor', card).value = drafts.get(item.id) ?? item.note;
+    noteSummary(card,item.note);
+    paintScene(card,item.icon);
+    const time = $('time', card);
+    time.dateTime = history ? item.completed_at : item.created_at;
+    time.textContent = formatTime(time.dateTime);
+    time.title = (history ? '完成于 ' : '创建于 ') + new Date(time.dateTime).toLocaleString('zh-CN');
+    if (history) {
+      $('.origin', card).hidden = false;
+      $('.origin', card).textContent = categoryFor(item.category_id).name;
+      $('.restore', card).hidden = false;
+    } else {
+      card.classList.toggle('is-pinned', item.is_pinned);
+      $('.pinned', card).hidden = !item.is_pinned;
+      $('[data-action="pin"] span', card).textContent = item.is_pinned ? '取消置顶' : '置顶';
+      $('[data-action="later"]', card).hidden =
+        categories.some(c => c.id === item.category_id && c.system_key === 'later');
+    }
+    updateDate(card);
+    return card;
+  }
+
+  async function render(category = current, done = history, reset = false) {
+    const view = await api.get_view(category ?? null, done);
+    const rows = view.items;
+    categories = view.categories;
+    category = view.category;
+    const expanded = new Set([...list.querySelectorAll('details[open]')].map(el => el.closest('li').dataset.id));
+    const scroll = feed.scrollTop;
+    closePanel();
+    current = category;
+    history = done;
+    app.dataset.view = done ? 'done' : 'active';
+    $('#view-title').textContent = done ? '已完成' : '我的备忘';
+    $('#history-toggle').setAttribute('aria-pressed', String(done));
+    $('#history-toggle span').textContent = done ? '返回' : '已完成';
+    $('#history-toggle use').setAttribute('href', done ? '#undo-icon' : '#history');
+    $('#archive-caption').hidden = !done;
+    $('#gesture-hint').hidden = done || !rows.length || !!stack.length;
+    $('#empty').hidden = !!rows.length;
+    $('#empty h2').textContent = done ? '还没有完成记录' : '这里还是空的';
+    $('#empty p').textContent = done ? '右滑完成的备忘会收在这里。' : '想到什么，就在上面记一笔。';
+    renderCategories();
+    gestures.reset();
+    list.replaceChildren(...rows.map(row => {
+      const card = makeCard(row);
+      $('details', card).open = expanded.has(String(row.id));
+      return card;
+    }));
+    feed.scrollTop = reset ? 0 : scroll;
+  }
+
+  // 中文输入法确认候选词的 Enter 不提交表单。
+  function bindForm(form, field, submit) {
+    let composing = false;
+    field.addEventListener('compositionstart', () => { composing = true; });
+    field.addEventListener('compositionend', () => { composing = false; });
+    field.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !composing && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        if (!e.repeat) form.requestSubmit();
+      }
+    });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const text = field.value.trim();
+      if (!composing && text && !busy) change(() => submit(text));
+    });
+  }
+
+  // 图标面板不依赖外部字体，也不自动接受关键词建议。
+  const picker = $('#picker'), pick = $('#pick'), dataPanel = $('#data-panel');
+  let popup = null, opener = null, editing = null, chosen = '', dismissed = false;
+  function closePanel() {
+    if (!popup) return;
+    popup.hidden = true;
+    opener?.setAttribute('aria-expanded','false');
+    popup = opener = null;
+  }
+  function showPanel(panel, anchor) {
+    const same = popup === panel && anchor === opener;
+    closePanel();
+    if (same || busy) return false;
+    gestures.reset();
+    popup = panel;
+    opener = anchor;
+    anchor.setAttribute('aria-expanded','true');
+    panel.hidden = false;
+    return true;
+  }
+  document.addEventListener('pointerdown', e=>{
+    if (popup && !popup.contains(e.target) && !opener.contains(e.target)) closePanel();
+  }, true);
+  window.addEventListener('resize', closePanel);
+  feed.addEventListener('scroll', () => { if (popup === picker && editing) closePanel(); });
+  function iconButton(key) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.icon = key;
+    button.innerHTML = Icons.draw(key);
+    button.title = Icons.label(key);
+    button.setAttribute('aria-label',button.title);
+    return button;
+  }
+  for (const [group,...keys] of Icons.groups) {
+    const row = document.createElement('div');
+    row.className = 'choices';
+    const label = document.createElement('span');
+    label.textContent = group;
+    row.append(label);
+    for (const key of keys) {
+      row.append(iconButton(key));
+      $('#category-icons').append(iconButton(key));
+    }
+    $('#scenes').append(row);
+  }
+  function refreshPick() {
+    const suggested = !chosen && !dismissed && Icons.suggest(input.value);
+    const key = chosen || suggested;
+    pick.classList.toggle('suggested', !!suggested);
+    if (key) {
+      pick.dataset.theme = Icons.shade(key);
+      pick.innerHTML = Icons.draw(key);
+      pick.title = (chosen ? '已选' : '推荐') + ' · ' + Icons.label(key) + '，点击选择';
+    } else {
+      delete pick.dataset.theme;
+      pick.title = '选择场景图标（可选）';
+      pick.innerHTML = Icons.draw('grid');
+    }
+    pick.setAttribute('aria-label',pick.title);
+  }
+  function showPicker(anchor, card = null) {
+    if (!showPanel(picker,anchor)) return;
+    editing = card;
+    const key = card ? card.dataset.icon : chosen;
+    for (const button of picker.querySelectorAll('[data-icon]')) {
+      button.setAttribute('aria-pressed', String(key === button.dataset.icon));
+      button.classList.toggle('recommended', !card && !chosen && !dismissed &&
+        Icons.suggest(input.value) === button.dataset.icon);
+    }
+    const r = anchor.getBoundingClientRect();
+    const h = picker.offsetHeight;
+    const y = r.bottom + 9 + h < innerHeight ? r.bottom + 9 : r.top - h - 8;
+    picker.style.top = Math.max(6,Math.min(y,innerHeight-h-6)) + 'px';
+  }
+  pick.onclick = () => showPicker(pick);
+  input.oninput = () => { if (!input.value) dismissed = false; refreshPick(); };
+  refreshPick();
+  picker.onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const icon = button.dataset.icon || '';
+    closePanel();
+    const card = editing;
+    if (card) {
+      change(async () => {
+        card.dataset.updated = Date.parse(await api.set_icon(Number(card.dataset.id),icon));
+        paintScene(card,icon);
+        updateDate(card);
+      });
+    } else {
+      chosen = icon;
+      dismissed = !icon;
+      refreshPick();
+      input.focus();
+    }
+  };
+  bindForm($('#composer'), input, async text => {
+    const icon = chosen || (dismissed ? '' : Icons.suggest(text));
+    await api.add_item(current, text, icon);
+    if (input.value.trim() === text) input.value = '';
+    chosen = '';
+    dismissed = false;
+    refreshPick();
+    await render(current, false, true);
+    input.focus();
+  });
+
+  // 新分类使用独立选择状态，不改变草稿图标。
+  for (const [key,label] of Object.entries(themes)) {
+    const button = document.createElement('button');
+    button.dataset.theme = key;
+    button.setAttribute('aria-label',label);
+    button.title = label;
+    $('#themes').append(button);
+  }
+  function refreshChoices() {
+    $('#category-icons').dataset.theme = theme;
+    for (const b of manager.querySelectorAll('#themes button, #category-icons button')) {
+      b.setAttribute('aria-pressed', String(b.dataset.theme === theme || b.dataset.icon === categoryIcon));
+    }
+  }
+  $('#themes').onclick = e => {
+    if (e.target.dataset.theme) theme = e.target.dataset.theme;
+    refreshChoices();
+  };
+  $('#category-icons').onclick = e => {
+    const b = e.target.closest('button');
+    if (b) categoryIcon = b.dataset.icon;
+    refreshChoices();
+    nameField.focus();
+  };
+  $('#history-toggle').onclick = () => {
+    if (current) change(() => render(current, !history, true));
+  };
+  $('#manage-categories').onclick = () => {
+    if (!api || busy || !current) return;
+    $('#category-error').hidden = true;
+    nameField.value = '';
+    categoryIcon = 'star';
+    theme = 'iris';
+    refreshChoices();
+    manager.showModal();
+    nameField.focus();
+  };
+  $('[data-action="cancel"]', manager).onclick = () => manager.close();
+  bindForm($('#new-category'), nameField, async name => {
+    const id = await api.add_category(name,categoryIcon,theme);
+    await render(id, false, true);
+    manager.close();
+    input.focus();
+  });
+  $('#custom-categories').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const id = Number(button.closest('li').dataset.id);
+    const name = categories.find(c => c.id === id).name;
+    change(async () => {
+      if (!await confirmDelete('删除分类「' + name + '」？', '其中的备忘将移至「以后再说」，完成历史会保留。')) return;
+      await api.delete_category(id);
+      const later = categories.find(c => c.system_key === 'later').id;
+      await render(current === id ? later : current, false, true);
+      manager.close();
+    });
+  };
+
+  let chipDrag = null;
+  chips.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.deltaX || chips.scrollWidth <= chips.clientWidth) return;
+    e.preventDefault();
+    chips.scrollLeft += e.deltaY;
+  }, {passive:false});
+  chips.onpointerdown = e => {
+    if (e.button === 0 && e.pointerType === 'mouse')
+      chipDrag = {id:e.pointerId, x:e.clientX, start:chips.scrollLeft, moved:false};
+  };
+  chips.onpointermove = e => {
+    if (chipDrag?.id !== e.pointerId || !(e.buttons & 1)) return;
+    const dx = e.clientX - chipDrag.x;
+    if (!chipDrag.moved && Math.abs(dx) < 6) return;
+    chipDrag.moved = true;
+    chips.setPointerCapture(e.pointerId);
+    chips.classList.add('dragging');
+    chips.scrollLeft = chipDrag.start - dx;
+  };
+  chips.onpointerup = chips.onpointercancel = () => {
+    chips.classList.remove('dragging');
+    chipDrag = null;
+  };
+  chips.onclick = e => {
+    const button = e.target.closest('.chip');
+    if (button && Number(button.dataset.id) !== current)
+      change(() => render(Number(button.dataset.id), false, true));
+  };
+
+
+  $('#data-menu').onclick = () => showPanel(dataPanel,$('#data-menu'));
+  for (const button of dataPanel.querySelectorAll('button')) {
+    const kind = button.dataset.export;
+    button.insertAdjacentHTML('afterbegin',Icons.draw(kind==='folder' ? 'folder' : kind==='json' ? 'code' : 'export'));
+    button.onclick = () => {
+      closePanel();
+      change(async () => {
+        if (kind === 'folder') { await api.open_folder(); return; }
+        const file = await api.export(kind);
+        if (file) message('已导出 ' + file);
+      });
+    };
+  };
+  // 最多 64 步。只对栈顶倒计时，连续操作或撤回后重新计时。
+  const stack = [], bar = $('#undo-bar'), duration = 8000;
+  let remaining = 0, lastTick = 0, ticker;
+  function displayUndo() {
+    clearInterval(ticker);
+    bar.hidden = !stack.length;
+    $('#gesture-hint').hidden = !!stack.length || history || !list.children.length;
+    if (!stack.length) return;
+    const top = stack.at(-1);
+    $('#undo-title').textContent = top.label + (stack.length > 1 ? ' · ' + stack.length + ' 步可撤回' : '');
+    $('#progress').style.transform = 'scaleX(1)';
+    remaining = duration;
+    lastTick = performance.now();
+    ticker = setInterval(() => {
+      const now = performance.now();
+      if (!bar.matches(':hover') && !busy && !manager.open && !confirmBox.open) {
+        remaining -= now - lastTick;
+      }
+      lastTick = now;
+      $('#progress').style.transform = 'scaleX(' + Math.max(0,remaining/duration) + ')';
+      if (remaining <= 0) { stack.length = 0; displayUndo(); }
+    }, 60);
+  }
+  function undo() {
+    if (!stack.length || busy) return;
+    change(async () => {
+      const step = stack.at(-1);
+      const result = await api.undo(step.token);
+      stack.pop();
+      displayUndo();
+      await render(result.category,step.done,true);
+      const card = $('[data-id="' + result.id + '"]',list);
+      if (card) {
+        $('details',card).open = step.expanded;
+        feed.scrollTop = step.scroll;
+        card.scrollIntoView({block:'nearest'});
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+          card.animate([{opacity:.5,translate:'0 5px'},{opacity:1,translate:'0 0'}],{duration:190});
+      }
+    });
+  }
+  $('#undo').onclick = undo;
+  const actionLabels = {complete:'已完成', later:'已移至「以后再说」', delete:'已删除', restore:'已恢复'};
+  function perform(card, action) {
+    if (busy || !card.isConnected) return;
+    if (action === 'more') return gestures.toggle(card);
+    if (action === 'icon') {
+      const anchor = $('.scene',card);
+      showPicker(anchor.hidden ? $('.change-icon',card) : anchor,card);
+      return;
+    }
+    const id = Number(card.dataset.id);
+    const step = {label:actionLabels[action],done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
+    change(async () => {
+      try {
+        let motion = Promise.resolve();
+        if (action === 'complete') {
+          clearTimeout(card.resetTimer);
+          card.dataset.swipe = 'right';
+          card.classList.add('is-armed');
+          const face = $('.face',card);
+          void face.offsetWidth;
+          card.classList.add('is-leaving');
+          motion = Promise.race([Promise.allSettled(face.getAnimations().map(a=>a.finished)),
+                                 new Promise(resolve=>setTimeout(resolve,300))]);
+        }
+        step.token = await api.act(id,action);
+        await motion;
+        if (step.token) {
+          stack.push(step);
+          if (stack.length > 64) stack.shift();
+          displayUndo();
+        }
+        await render(current,history,action==='pin');
+      } finally {
+        if (card.isConnected) {
+          card.classList.remove('is-leaving');
+          gestures.settle(card);
+        }
+      }
+    },card);
+  }
+
+  document.addEventListener('keydown', e=>{
+    if (e.isComposing || manager.open || confirmBox.open) return;
+    if (e.key === 'Escape') {
+      if (popup) { const button = opener; closePanel(); button.focus(); return; }
+      if (gestures.close()) return;
+      if (e.target.matches('.editor')) e.target.blur();
+      else if (history) change(()=>render(current,false,true));
+    }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase()==='z' &&
+        !e.target.matches('input,textarea') && !e.target.isContentEditable && stack.length) {
+      e.preventDefault();
+      if (!e.repeat) undo();
+    }
+    if (e.ctrlKey && e.key.toLowerCase()==='n' && !history) {
+      e.preventDefault();
+      closePanel();
+      input.focus();
+    }
+  });
+
+  $('#window-pin').onclick = async () => {
+    if (!api) return;
+    try {
+      const onTop = await api.toggle_on_top();
+      $('#window-pin').setAttribute('aria-pressed', String(onTop));
+      $('#window-pin').title = onTop ? '取消窗口置顶' : '窗口置顶';
+    } catch (error) { report(error); }
+  };
+  $('#window-min').onclick = () => { if (api) api.minimize_window().catch(report); };
+  $('#window-close').onclick = () => {
+    if (!api) return;
+    enqueue(async () => {
+      await flush();
+      await api.close_window();
+    });
+  };
+
+  async function start() {
+    if (api || !window.pywebview?.api?.get_view) return;
+    api = window.pywebview.api;
+    busy = true;
+    try {
+      await render(null, false, true);
+      input.disabled = false;
+      $('#composer button[type="submit"]').disabled = false;
+      input.focus();
+    } catch (error) {
+      $('#empty h2').textContent = '未能加载备忘';
+      $('#empty p').textContent = '请关闭并重新打开程序。';
+      report(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // 跨日或超过七天时只刷新时间标签，不重建输入框。
+  function refreshDates() {
+    for (const card of list.children) updateDate(card);
+  }
+  setInterval(refreshDates, 60000);
+  window.addEventListener('focus', refreshDates);
+  window.addEventListener('pywebviewready', start);
+  start();
+  setTimeout(() => {
+    if (!api) {
+      $('#empty h2').textContent = '请打开 Memo Flow 桌面程序';
+      $('#empty p').textContent = '直接打开网页无法读写本地备忘。';
+    }
+  }, 3500);
+})();

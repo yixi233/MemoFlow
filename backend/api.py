@@ -6,6 +6,7 @@ from threading import Event, Lock
 
 from .db import utc_now
 from .exports import export_data
+from .preferences import write_theme
 
 ICONS = set("bulb pen book photo star case code calendar alert receipt cart parcel home tools meal chat coffee gift game trip tag clock".split())
 THEMES = {"iris", "blue", "mint", "slate", "rose", "amber"}
@@ -80,11 +81,34 @@ class MemoAPI:
             items = [dict(row) for row in rows]
         return {"categories": categories, "items": items, "category": category_id}
 
+    def set_theme(self, theme):
+        return write_theme(self._db.path.parent, theme)
+
+    @staticmethod
+    def _unique_name(db, name, exclude=None):
+        for row in db.execute("SELECT id,name FROM categories"):
+            if row["id"] != exclude and row["name"].casefold() == name.casefold():
+                raise ValueError("分类名称已存在")
+
+    def edit_category(self, category_id, name, icon, theme):
+        name = _required(name)
+        if theme not in THEMES:
+            raise ValueError("不支持的主题")
+        with self._db.connect(write=True) as db:
+            self._unique_name(db, name, category_id)
+            result = db.execute("""UPDATE categories SET name=?,icon=?,theme=?
+                WHERE id=? AND system_key IS NULL""",
+                (name, _icon(icon) or "tag", theme, category_id))
+            if result.rowcount != 1:
+                raise ValueError("只能修改自定义分类")
+        return category_id
+
     def add_category(self, name, icon="tag", theme="iris"):
         name = _required(name)
         if theme not in THEMES:
             raise ValueError("不支持的主题")
         with self._db.connect(write=True) as db:
+            self._unique_name(db, name)
             try:
                 return db.execute("""INSERT INTO categories(name,icon,theme,sort_order)
                     SELECT ?,?,?,COALESCE(MAX(sort_order),-1)+1 FROM categories""",
@@ -113,8 +137,11 @@ class MemoAPI:
             # field 只取下方方法指定的常量。
             _check_change(db.execute(f"""UPDATE items SET
                 updated_at=CASE WHEN {field}<>? THEN ? ELSE updated_at END, {field}=?
-                WHERE id=? AND deleted_at IS NULL""", (value, utc_now(), value, item_id)))
+                WHERE id=? AND status='active' AND deleted_at IS NULL""", (value, utc_now(), value, item_id)))
             return db.execute("SELECT updated_at FROM items WHERE id=?", (item_id,)).fetchone()[0]
+
+    def save_title(self, item_id, title):
+        return self._edit(item_id, "content", _required(title))
 
     def save_note(self, item_id, note):
         if not isinstance(note, str):
@@ -124,7 +151,13 @@ class MemoAPI:
     def set_icon(self, item_id, icon):
         return self._edit(item_id, "icon", _icon(icon))
 
+    def move_item(self, item_id, category_id):
+        return self._act(item_id, "move", category_id)
+
     def act(self, item_id, action):
+        return self._act(item_id, action)
+
+    def _act(self, item_id, action, target=None):
         with self._history_lock:
             with self._db.connect(write=True) as db:
                 row = db.execute("SELECT * FROM items WHERE id=? AND deleted_at IS NULL",
@@ -142,11 +175,15 @@ class MemoAPI:
                     changes = {"status": "active", "completed_at": None}
                 elif action == "delete":
                     changes = {"deleted_at": now}
-                elif action == "later":
-                    later = db.execute("SELECT id FROM categories WHERE system_key='later'").fetchone()[0]
-                    if row["category_id"] == later:
-                        raise ValueError("已在暂存区")
-                    changes = {"category_id": later}
+                elif action in ("later", "move"):
+                    if action == "later":
+                        target = db.execute("SELECT id FROM categories WHERE system_key='later'").fetchone()[0]
+                    if type(target) is not int or not db.execute(
+                            "SELECT 1 FROM categories WHERE id=?", (target,)).fetchone():
+                        raise ValueError("目标分类不存在")
+                    if row["category_id"] == target:
+                        raise ValueError("已在该分类")
+                    changes = {"category_id": target}
                 else:
                     raise ValueError("不支持的操作")
                 changes["updated_at"] = now

@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Memo Flow</title>
+  <script src="appearance.js"></script>
   <link rel="stylesheet" href="style.css">
   <script defer src="icons.js"></script>
   <script defer src="gestures.js"></script>
+  <script defer src="editing.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -97,7 +99,7 @@
         </svg>
         <span>Memo Flow</span>
       </div>
-      <button class="icon-btn" id="data-menu" aria-label="数据与备份" title="数据与备份" aria-expanded="false" aria-controls="data-panel"><svg><use href="#more"/></svg></button>
+      <button class="icon-btn" id="data-menu" aria-label="外观与数据" title="外观与数据" aria-expanded="false" aria-controls="data-panel"><svg><use href="#more"/></svg></button>
       <button class="icon-btn" id="window-pin" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false"><svg><use href="#pin"/></svg></button>
       <span class="divider"></span>
       <button class="icon-btn" id="window-min" title="最小化" aria-label="最小化"><svg><use href="#minus"/></svg></button>
@@ -147,7 +149,12 @@
         <i id="progress"></i>
       </div>
     </footer>
-    <section id="data-panel" class="popup" hidden aria-label="数据与备份">
+    <section id="data-panel" class="popup" hidden aria-label="外观与数据">
+      <div id="modes" role="group" aria-label="外观模式">
+        <button data-mode="system">跟随系统</button>
+        <button data-mode="light">浅色</button>
+        <button data-mode="dark">深色</button>
+      </div>
       <button data-export="md">导出 Markdown</button>
       <button data-export="json">导出 JSON 备份</button>
       <button data-export="folder">打开本地数据文件夹</button>
@@ -165,34 +172,48 @@
       <div class="complete-layer" aria-hidden="true"><svg><use href="#check"/></svg>完成</div>
       <div class="actions" inert>
         <button data-action="pin"><svg><use href="#pin"/></svg><span>置顶</span></button>
-        <button data-action="later"><svg><use href="#later"/></svg>以后再说</button>
+        <button data-action="move"><svg viewBox="0 0 24 24"><path d="M4 7h15m-5-5 5 5-5 5M20 17H5m5-5-5 5 5 5"/></svg>移动到</button>
         <button data-action="delete"><svg><use href="#bin"/></svg>删除</button>
       </div>
       <div class="face">
         <button class="scene" data-action="icon" aria-label="修改图标"></button>
-        <details>
-          <summary>
-            <span class="copy">
-              <span class="content"></span>
-              <span class="meta">
-                <span class="pinned" hidden><svg><use href="#pin"/></svg>置顶</span>
-                <span class="origin" hidden></span>
-                <time></time>
-                <span class="has-note" hidden><svg><use href="#note"/></svg><span></span></span>
-                <span class="stale" hidden></span>
+        <div class="card-body">
+          <input class="title-input" aria-label="编辑标题" autocomplete="off" spellcheck="false" enterkeyhint="done">
+          <details>
+            <summary>
+              <span class="copy">
+                <span class="content"></span>
+                <span class="meta">
+                  <span class="pinned" hidden><svg><use href="#pin"/></svg>置顶</span>
+                  <span class="origin" hidden></span>
+                  <time></time>
+                  <span class="has-note" hidden><svg><use href="#note"/></svg><span></span></span>
+                  <span class="stale" hidden></span>
+                </span>
               </span>
-            </span>
-
-          </summary>
-          <button class="change-icon" data-action="icon">设置场景图标</button>
-          <textarea class="editor" rows="2" aria-label="备注" placeholder="添加备注…" spellcheck="false"></textarea>
-        </details>
+            </summary>
+            <div class="edit-tools">
+              <button class="change-icon" data-action="icon">设置场景图标</button>
+              <button class="collapse" aria-label="收起详情">收起<svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+            </div>
+            <textarea class="editor" rows="2" aria-label="备注" placeholder="添加备注…" spellcheck="false"></textarea>
+          </details>
+        </div>
         <button class="icon-btn more" data-action="more" aria-label="更多操作" aria-expanded="false" title="更多操作"><svg><use href="#more"/></svg></button>
         <button class="circle" data-action="complete" aria-label="标记完成" title="标记完成"><svg><use href="#check"/></svg></button>
         <button class="restore" data-action="restore" hidden><svg><use href="#undo-icon"/></svg>恢复</button>
       </div>
     </li>
   </template>
+
+  <dialog id="move-dialog" aria-labelledby="move-title">
+    <div class="dialog-heading">
+      <h2 id="move-title">移动到</h2>
+      <button class="icon-btn" id="cancel-move" aria-label="取消移动"><svg><use href="#close"/></svg></button>
+    </div>
+    <p id="move-caption"></p>
+    <div id="destinations"></div>
+  </dialog>
 
   <dialog id="categories-dialog" aria-labelledby="categories-heading">
     <div class="dialog-heading">
@@ -206,12 +227,13 @@
     <div class="choice-line"><strong>分类标识</strong><div id="themes"></div></div>
     <div id="category-icons"></div>
     <p id="category-error" role="alert" hidden></p>
+    <button id="cancel-edit" hidden>取消编辑</button>
     <ul id="custom-categories" aria-label="自定义分类"></ul>
-    <p>删除分类后，里面的备忘会移到「以后再说」。</p>
+    <p id="delete-hint">删除分类后，里面的备忘会移到「以后再说」。</p>
   </dialog>
 
   <template id="category-row">
-    <li><span></span><button class="icon-btn" data-action="delete-category" aria-label="删除分类"><svg><use href="#bin"/></svg></button></li>
+    <li><span></span><button class="edit-category">编辑</button><button class="icon-btn" data-action="delete-category" aria-label="删除分类"><svg><use href="#bin"/></svg></button></li>
   </template>
 
   <dialog id="confirm-dialog" aria-labelledby="confirm-heading" aria-describedby="confirm-message">

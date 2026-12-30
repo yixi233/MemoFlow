@@ -8,6 +8,7 @@ import webview
 
 from backend.api import MemoAPI
 from backend.db import Database
+from backend.preferences import read_theme, window_color
 
 
 def main():
@@ -21,18 +22,19 @@ def main():
     data = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "MemoFlow"
     api = MemoAPI(Database(data / "memo_flow.db"))
 
+    theme = read_theme(data)
     index = frontend / "index.html"
     # 用 file URI 直接读取本地文件，避免启动回环 HTTP 服务。
     window = webview.create_window(
         "Memo Flow",
-        url=index.as_uri(),
+        url=index.as_uri() + "#" + theme,
         js_api=api,
         width=396,
         height=652,
         min_size=(320, 420),
         frameless=True,
         easy_drag=False,  # 仅 .pywebview-drag-region 可拖动窗口
-        background_color="#F4F5F8",
+        background_color=window_color(theme),
     )
     api._bind_window(window)
     # 某些受限桌面无法启动 WebView2 的子进程。只在首次连接超时时

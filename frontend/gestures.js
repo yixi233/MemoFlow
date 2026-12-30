@@ -1,10 +1,12 @@
 'use strict';
 
-function bindGestures({list, busy, locked, perform, save}) {
+function bindGestures({list, busy, locked, perform, collapse, save}) {
   const $ = (selector, root) => root.querySelector(selector);
   // 只变换 .face，底层操作区保持固定，宽度随按钮文案实际测量。
   const THRESHOLD = 80, SLOP = 7;
   let revealed = null, drag = null, wheel = null, wheelTimer, clickGuard;
+  let tap = null;
+  const control = 'button,input,textarea,select,a,[contenteditable]';
   const widthOf = card => $('.actions', card).offsetWidth;
   const translate = (card, dx) => card.style.setProperty('--dx', dx + 'px');
 
@@ -61,21 +63,35 @@ function bindGestures({list, busy, locked, perform, save}) {
   }
 
   document.addEventListener('pointerdown', e => {
+    tap = null;
     clickGuard = null;
     if (wheel) cancelGesture();
     if (revealed && !revealed.contains(e.target)) settle(revealed);
   }, true);
 
   list.addEventListener('pointerdown', e => {
-    if (locked() || !e.isPrimary || e.button !== 0 || drag) return;
-    if (e.target.closest('.card')?.querySelector('details[open]') || !getSelection().isCollapsed || e.shiftKey) return;
-    if (!e.target.closest('.face') || e.target.closest('button,textarea,input')) return;
+    if (!e.isPrimary || e.button !== 0 || drag || e.shiftKey || e.target.closest(control)) return;
+    const card = e.target.closest('.card');
+    if (!card) return;
+    // 仅空白处起按可收起。输入框拖选或调整 textarea 高度后，
+    // 浏览器即使把 click 派发给共同父元素，也不会产生候选点击。
+    if ($('details[open]', card)) {
+      tap = {card, id:e.pointerId, x:e.clientX, y:e.clientY, released:false};
+      return;
+    }
+    if (locked() || !getSelection().isCollapsed || !e.target.closest('.face')) return;
     cancelGesture();
-    drag = {...begin(e.target.closest('.card')), id:e.pointerId, x:e.clientX, y:e.clientY, axis:null};
+    drag = {...begin(card), id:e.pointerId, x:e.clientX, y:e.clientY, axis:null};
   });
+
+  function checkTap(e) {
+    if (tap?.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) >= SLOP) tap = null;
+  }
 
   // 确认横向意图以后才捕获指针，原生 click 和垂直滚动都能正常工作。
   window.addEventListener('pointermove', e => {
+    checkTap(e);
     if (drag?.id !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.axis) {
@@ -90,6 +106,10 @@ function bindGestures({list, busy, locked, perform, save}) {
   }, {passive:false});
 
   window.addEventListener('pointerup', e => {
+    checkTap(e);
+    if (tap?.id === e.pointerId) {
+      tap.released = tap.card.contains(e.target) && !e.target.closest(control);
+    }
     if (drag?.id !== e.pointerId) return;
     const state = drag;
     drag = null;
@@ -108,9 +128,13 @@ function bindGestures({list, busy, locked, perform, save}) {
   function abortPointer(e) {
     if (drag?.id === e.pointerId) cancelGesture();
   }
-  window.addEventListener('pointercancel', abortPointer);
+  window.addEventListener('pointercancel', e => {
+    tap = null;
+    abortPointer(e);
+  });
   list.addEventListener('lostpointercapture', abortPointer);
   window.addEventListener('blur', () => {
+    tap = null;
     cancelGesture();
     save();
   });
@@ -155,7 +179,16 @@ function bindGestures({list, busy, locked, perform, save}) {
       return;
     }
     const button = e.target.closest('[data-action]');
-    if (button) perform(card, button.dataset.action);
+    if (button) return perform(card, button.dataset.action);
+    if (!$('details[open]', card)) return;
+    const closeButton = e.target.closest('.collapse');
+    if (!closeButton && e.target.closest(control)) return;
+    // 统一接管已展开时的 summary 默认激活，避免异步保存前原生折叠。
+    e.preventDefault();
+    const keyboard = e.detail === 0 && e.target.closest('summary');
+    const blank = tap?.card === card && tap.released && getSelection().isCollapsed;
+    tap = null;
+    if (closeButton || keyboard || blank) collapse(card);
   }, true);
 
 

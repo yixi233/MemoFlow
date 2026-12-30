@@ -35,7 +35,13 @@
     return result;
   }
 
+  const moveDialog = $('#move-dialog');
+  $('#cancel-move').onclick = () => moveDialog.close();
+  const flushTitles = bindTitles(list, (id, title) => api.save_title(id, title),
+    () => enqueue(flush), message, updateDate);
+
   async function flush() {
+    await flushTitles();
     clearTimeout(saveTimer);
     while (drafts.size) {
       const [id, note] = drafts.entries().next().value;
@@ -124,6 +130,17 @@
 
   const gestures = bindGestures({
     list, busy:()=>busy, locked:()=>busy || history || !!popup, perform,
+    collapse(card) {
+      // 先让编辑器完成失焦校验，再按原有队列保存。写入失败时保留展开状态。
+      const active = document.activeElement;
+      if (card.contains(active) && active.matches('input,textarea')) active.blur();
+      enqueue(async () => {
+        await flush();
+        if (card.isConnected && !card.querySelector('input:focus,textarea:focus')) {
+          $('details', card).open = false;
+        }
+      });
+    },
     save:()=>{ if (drafts.size) enqueue(flush); }
   });
   const themes = {iris:'鸢尾紫', blue:'晴空蓝', mint:'松石绿', rose:'玫瑰红', amber:'琥珀色', slate:'雾灰色'};
@@ -162,7 +179,8 @@
         badge.innerHTML = Icons.draw(category.icon);
         row.prepend(badge);
         $('span', row).textContent = category.name;
-        $('button', row).setAttribute('aria-label', '删除分类 ' + category.name);
+        $('.edit-category', row).setAttribute('aria-label', '编辑分类 ' + category.name);
+        $('[data-action="delete-category"]', row).setAttribute('aria-label', '删除分类 ' + category.name);
         custom.append(row);
       }
     }
@@ -202,6 +220,8 @@
     card.dataset.id = item.id;
     card.dataset.updated = Date.parse(item.updated_at);
     $('.content', card).textContent = item.content;
+    $('.title-input', card).value = item.content;
+    $('.editor', card).readOnly = history;
     $('.editor', card).value = drafts.get(item.id) ?? item.note;
     noteSummary(card,item.note);
     paintScene(card,item.icon);
@@ -210,6 +230,9 @@
     time.textContent = formatTime(time.dateTime);
     time.title = (history ? '完成于 ' : '创建于 ') + new Date(time.dateTime).toLocaleString('zh-CN');
     if (history) {
+      $('.scene', card).disabled = true;
+      $('.scene', card).title = Icons.label(item.icon) || '';
+      $('.scene', card).setAttribute('aria-label', $('.scene', card).title);
       $('.origin', card).hidden = false;
       $('.origin', card).textContent = categoryFor(item.category_id).name;
       $('.restore', card).hidden = false;
@@ -217,8 +240,6 @@
       card.classList.toggle('is-pinned', item.is_pinned);
       $('.pinned', card).hidden = !item.is_pinned;
       $('[data-action="pin"] span', card).textContent = item.is_pinned ? '取消置顶' : '置顶';
-      $('[data-action="later"]', card).hidden =
-        categories.some(c => c.id === item.category_id && c.system_key === 'later');
     }
     updateDate(card);
     return card;
@@ -268,11 +289,12 @@
     form.addEventListener('submit', e => {
       e.preventDefault();
       const text = field.value.trim();
+      if (!composing && !text && field === nameField) message('分类名称不能为空');
       if (!composing && text && !busy) change(() => submit(text));
     });
   }
 
-  // 图标面板不依赖外部字体，也不自动接受关键词建议。
+  // 场景图标优先采用手动选择，其次是未被关闭的关键词推荐。
   const picker = $('#picker'), pick = $('#pick'), dataPanel = $('#data-panel');
   let popup = null, opener = null, editing = null, chosen = '', dismissed = false;
   function closePanel() {
@@ -407,28 +429,48 @@
   $('#history-toggle').onclick = () => {
     if (current) change(() => render(current, !history, true));
   };
+  let editingCategory = null;
+  function categoryForm(cat = null) {
+    editingCategory = cat?.id ?? null;
+    $('#category-error').hidden = true;
+    $('#categories-heading').textContent = cat ? '编辑分类' : '管理分类';
+    $('#new-category button').textContent = cat ? '保存' : '添加';
+    $('#cancel-edit').hidden = !cat;
+    $('#custom-categories').hidden = $('#delete-hint').hidden = !!cat;
+    nameField.value = cat?.name ?? '';
+    categoryIcon = cat?.icon ?? 'star';
+    theme = cat?.theme ?? 'iris';
+    refreshChoices();
+    manager.scrollTop = 0;
+    nameField.focus();
+  }
   $('#manage-categories').onclick = () => {
     if (!api || busy || !current) return;
-    $('#category-error').hidden = true;
-    nameField.value = '';
-    categoryIcon = 'star';
-    theme = 'iris';
-    refreshChoices();
     manager.showModal();
-    nameField.focus();
+    categoryForm();
   };
+  $('#cancel-edit').onclick = () => categoryForm();
   $('[data-action="cancel"]', manager).onclick = () => manager.close();
+  nameField.addEventListener('input',()=>{ $('#category-error').hidden = true; });
   bindForm($('#new-category'), nameField, async name => {
-    const id = await api.add_category(name,categoryIcon,theme);
-    await render(id, false, true);
+    const id = editingCategory;
+    if (id !== null) {
+      await api.edit_category(id, name, categoryIcon, theme);
+      await render(current, history);
+    } else {
+      const added = await api.add_category(name,categoryIcon,theme);
+      await render(added, false, true);
+    }
     manager.close();
-    input.focus();
+    if (!history) input.focus();
   });
   $('#custom-categories').onclick = e => {
     const button = e.target.closest('button');
     if (!button) return;
     const id = Number(button.closest('li').dataset.id);
-    const name = categories.find(c => c.id === id).name;
+    const cat = categoryFor(id);
+    if (button.matches('.edit-category')) return categoryForm(cat);
+    const name = cat.name;
     change(async () => {
       if (!await confirmDelete('删除分类「' + name + '」？', '其中的备忘将移至「以后再说」，完成历史会保留。')) return;
       await api.delete_category(id);
@@ -469,7 +511,8 @@
 
 
   $('#data-menu').onclick = () => showPanel(dataPanel,$('#data-menu'));
-  for (const button of dataPanel.querySelectorAll('button')) {
+  Appearance.bind(mode => api.set_theme(mode), report);
+  for (const button of dataPanel.querySelectorAll('[data-export]')) {
     const kind = button.dataset.export;
     button.insertAdjacentHTML('afterbegin',Icons.draw(kind==='folder' ? 'folder' : kind==='json' ? 'code' : 'export'));
     button.onclick = () => {
@@ -490,13 +533,14 @@
     $('#gesture-hint').hidden = !!stack.length || history || !list.children.length;
     if (!stack.length) return;
     const top = stack.at(-1);
+    $('#undo-title').title = top.label;
     $('#undo-title').textContent = top.label + (stack.length > 1 ? ' · ' + stack.length + ' 步可撤回' : '');
     $('#progress').style.transform = 'scaleX(1)';
     remaining = duration;
     lastTick = performance.now();
     ticker = setInterval(() => {
       const now = performance.now();
-      if (!bar.matches(':hover') && !busy && !manager.open && !confirmBox.open) {
+      if (!bar.matches(':hover') && !busy && !manager.open && !confirmBox.open && !moveDialog.open) {
         remaining -= now - lastTick;
       }
       lastTick = now;
@@ -523,17 +567,24 @@
     });
   }
   $('#undo').onclick = undo;
-  const actionLabels = {complete:'已完成', later:'已移至「以后再说」', delete:'已删除', restore:'已恢复'};
-  function perform(card, action) {
+  const actionLabels = {complete:'已完成', delete:'已删除', restore:'已恢复'};
+  function perform(card, action, target = null) {
     if (busy || !card.isConnected) return;
     if (action === 'more') return gestures.toggle(card);
+    if (action === 'move' && !target) {
+      gestures.reset();
+      showMoveTargets(moveDialog, card, categories, current, cat => perform(card, 'move', cat));
+      return;
+    }
     if (action === 'icon') {
+      if (history) return;
       const anchor = $('.scene',card);
       showPicker(anchor.hidden ? $('.change-icon',card) : anchor,card);
       return;
     }
     const id = Number(card.dataset.id);
-    const step = {label:actionLabels[action],done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
+    const label = target ? "已移至「" + target.name + "」" : actionLabels[action];
+    const step = {label,done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
     change(async () => {
       try {
         let motion = Promise.resolve();
@@ -547,7 +598,7 @@
           motion = Promise.race([Promise.allSettled(face.getAnimations().map(a=>a.finished)),
                                  new Promise(resolve=>setTimeout(resolve,300))]);
         }
-        step.token = await api.act(id,action);
+        step.token = target ? await api.move_item(id, target.id) : await api.act(id,action);
         await motion;
         if (step.token) {
           stack.push(step);
@@ -565,7 +616,7 @@
   }
 
   document.addEventListener('keydown', e=>{
-    if (e.isComposing || manager.open || confirmBox.open) return;
+    if (e.isComposing || manager.open || confirmBox.open || moveDialog.open) return;
     if (e.key === 'Escape') {
       if (popup) { const button = opener; closePanel(); button.focus(); return; }
       if (gestures.close()) return;

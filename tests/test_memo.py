@@ -101,6 +101,71 @@ class MemoTests(unittest.TestCase):
         self.assertEqual(self.counts(), [0, 0, 0, 1])
         self.assertEqual(self.api.get_view(4)["items"][0]["content"], "读书")
 
+    def test_save_title(self):
+        item = self.api.add_item(1, "原标题", "photo")
+        self.api.save_note(item, "保留")
+        self.api.save_title(item, "  中文新标题  ")
+        for text in ("", "　 \t", None):
+            with self.assertRaises(ValueError):
+                self.api.save_title(item, text)
+        row = MemoAPI(Database(self.path)).get_view()["items"][0]
+        self.assertEqual((row["content"], row["note"], row["icon"]), ("中文新标题", "保留", "photo"))
+        self.api.act(item, "complete")
+        with self.assertRaises(ValueError):
+            self.api.save_title(item, "误改")
+
+    def test_move_undo(self):
+        cid = self.api.add_category("阅读")
+        item = self.api.add_item(1, "书单", "book")
+        self.api.act(item, "pin")
+        self.api.add_item(1, "另一条")
+        original = self.api.get_view(1)
+        first = self.api.move_item(item, cid)
+        self.assertEqual(self.counts(), [1, 0, 0, 0, 1])
+        second = self.api.move_item(item, 2)
+        self.assertEqual(self.counts(), [1, 1, 0, 0, 0])
+        self.assertEqual(self.api.undo(second)["category"], cid)
+        self.assertEqual(self.api.undo(first)["category"], 1)
+        self.assertEqual(self.api.get_view(1), original)
+        for target in (1, 400, None):
+            with self.assertRaises(ValueError):
+                self.api.move_item(item, target)
+        self.api.act(item, "complete")
+        with self.assertRaises(ValueError):
+            self.api.move_item(item, 3)
+
+    def test_edit_category(self):
+        cid = self.api.add_category("Book")
+        self.api.add_item(cid, "阅读")
+        self.api.add_category("Office")
+        self.api.edit_category(cid, "Book", "book", "blue")
+        self.api.edit_category(cid, "书架", "pen", "amber")
+        for name in (" office ", "生活", "　"):
+            with self.assertRaises(ValueError):
+                self.api.edit_category(cid, name, "case", "blue")
+        for system in range(1, 5):
+            with self.assertRaises(ValueError):
+                self.api.edit_category(system, "改名", "case", "blue")
+        view = self.api.get_view(cid)
+        cat = view["categories"][4]
+        self.assertEqual((cat["name"], cat["icon"], cat["theme"], cat["count"]),
+                         ("书架", "pen", "amber", 1))
+        self.assertEqual(view["items"][0]["content"], "阅读")
+        self.assertEqual([r["system_key"] for r in view["categories"][:4]],
+                         [key for key, _ in DEFAULTS])
+
+    def test_theme_independent_of_schema(self):
+        from backend.preferences import read_theme
+        self.assertEqual(read_theme(self.folder), "system")
+        for mode in ("light", "system", "dark"):
+            self.api.set_theme(mode)
+            self.assertEqual(read_theme(self.folder), mode)
+        with self.assertRaises(ValueError):
+            self.api.set_theme("unknown")
+        self.assertEqual(read_theme(self.folder), "dark")
+        self.assertEqual(snapshot(self.db)["schema_version"], 2)
+        self.assertEqual(list(self.folder.glob("*before-v2*")), [])
+
     def test_exports(self):
         item = self.api.add_item(2, "提交", "code")
         self.api.save_note(item, "第一行\n第二行")

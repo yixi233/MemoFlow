@@ -14,7 +14,7 @@
 
 本次不含自然语言日期解析。沿用 SQLite user_version 3，支持 v1、v2、v3 备份。桌面与主题偏好继续使用原有文件。
 
-[今天视图](docs/previews/v0.7.0/01-today-view.png) · [专注挑选](docs/previews/v0.7.0/02-focus-picker.png) · [全部完成](docs/previews/v0.7.0/03-focus-complete.png)
+![今天视图](docs/previews/v0.7.0/01-today-view.png) ![专注挑选](docs/previews/v0.7.0/02-focus-picker.png) ![全部完成](docs/previews/v0.7.0/03-focus-complete.png)
 
 
 ## 桌面与快捷键
@@ -32,6 +32,7 @@
 - 打包脚本 packaging/build-release.ps1 会在 Windows 创建单文件 EXE、MSI 和免安装 ZIP。工作流仅手动触发。
 
 - 标题栏可移动，右下角可拖动调整大小。位置、尺寸和置顶独立保存，贴边时只记住展开位置。自启开关以当前用户注册表为准。
+![桌面设置](docs/previews/v0.6.0/01-desktop-settings.png)![系统托盘](docs/previews/v0.6.0/02-tray-menu.png)![侧边](docs/previews/v0.6.0/03-edge-dock.png)
 
 ## 按住排序
 

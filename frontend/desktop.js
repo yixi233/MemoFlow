@@ -145,6 +145,6 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
     if (action === 'settings') return void settings().catch(report);
     command(action);
   };
-  return {refresh,guard,canHide:()=>state?.close_to_tray,
+  return {refresh,guard,settings,current:()=>state,composing:()=>composing,canHide:()=>state?.close_to_tray,
     start:async()=>{ await refresh(); if (state?.error) message(state.error); }};
 }

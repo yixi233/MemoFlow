@@ -13,6 +13,7 @@ import webview
 from backend.api import MemoAPI
 from backend.db import Database, DEFAULTS, SCHEMA, utc_now
 from backend.exports import snapshot
+from backend.onboarding import read_onboarding, mark, seed_starters
 
 
 class MemoTests(unittest.TestCase):
@@ -25,6 +26,105 @@ class MemoTests(unittest.TestCase):
         self.api = MemoAPI(self.db)
         self.window = Mock()
         self.api._bind_window(self.window)
+
+    def test_onboarding_isolated_atomic_and_corrupt(self):
+        flags = self.folder / "onboarding.json"
+        defaults = dict(starter_seeded=False, tray_hint_shown=False)
+        self.assertEqual(read_onboarding(self.folder), defaults)
+        for bad in [b"{", b"[]", b"\xff", b'{"starter_seeded":1,"tray_hint_shown":"false"}']:
+            flags.write_bytes(bad)
+            self.assertEqual(read_onboarding(self.folder), defaults)
+        prefs = [self.folder / name for name in ("desktop.json", "appearance.json")]
+        for path in prefs:
+            path.write_bytes(b'{"test":true}')
+        mark(self.folder, "starter_seeded")
+        with patch("backend.onboarding.os.replace", side_effect=OSError), self.assertRaises(OSError):
+            mark(self.folder, "tray_hint_shown")
+        self.assertEqual(read_onboarding(self.folder), dict(defaults, starter_seeded=True))
+        self.assertFalse(list(self.folder.glob("onboarding-*")))
+        mark(self.folder, "tray_hint_shown")
+        self.assertEqual(read_onboarding(self.folder), dict.fromkeys(defaults, True))
+        self.assertTrue(all(path.read_bytes() == b'{"test":true}' for path in prefs))
+        self.assertEqual(snapshot(self.db)["schema_version"], 3)
+        self.assertEqual(snapshot(self.db)["items"], [])
+
+    def test_starters_first_run_only_and_empty_restore(self):
+        from backend.restore import validate, replace_snapshot
+        empty = validate(snapshot(self.db))
+        with patch("backend.onboarding.local_day", return_value=date(2028, 2, 29)):
+            self.assertTrue(seed_starters(self.db, is_new_db=True))
+        self.assertTrue(read_onboarding(self.folder)["starter_seeded"])
+        self.assertEqual(self.counts(), [3, 0, 0, 0])
+        items = validate(snapshot(self.db))[1]
+        self.assertEqual([r["sort_order"] for r in items], [0, 1, 2])
+        self.assertTrue(all(r["icon"] and not r["is_pinned"] for r in items))
+        self.assertEqual([bool(r["note"]) for r in items], [True, False, False])
+        self.assertEqual([r["due_date"] for r in items], [None, None, "2028-02-29"])
+        self.assertFalse(seed_starters(self.db, is_new_db=True))
+        self.assertEqual(len(snapshot(self.db)["items"]), 3)
+        replace_snapshot(self.db, empty)
+        self.assertFalse(seed_starters(self.db, is_new_db=True))
+        self.assertEqual(snapshot(self.db)["items"], [])
+
+    def test_starters_skip_empty_upgrade_and_existing_items(self):
+        self.assertFalse(seed_starters(self.db, is_new_db=False))
+        self.assertEqual(snapshot(self.db)["items"], [])
+        self.api.add_item(3, "原记录")
+        self.assertFalse(seed_starters(self.db, is_new_db=True))
+        self.assertEqual(self.counts(), [0, 0, 1, 0])
+        self.assertFalse(read_onboarding(self.folder)["starter_seeded"])
+
+    def test_starters_transaction_rollback(self):
+        with self.db.connect(write=True) as db:
+            db.execute("""CREATE TRIGGER fail_second BEFORE INSERT ON items
+                          WHEN NEW.sort_order=1 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            seed_starters(self.db, is_new_db=True)
+        self.assertEqual(snapshot(self.db)["items"], [])
+        self.assertFalse(read_onboarding(self.folder)["starter_seeded"])
+
+    def _tray(self, key="", registered="", silent=False):
+        d, _ = self._edge_desktop(start_hidden=silent)
+        d.cfg.update(hotkey=key, edge_hide=False, close_to_tray=True)
+        d.form.Hide = Mock()
+        d.tray, d.keys = Mock(), Mock(key=registered)
+        return d
+
+    def test_tray_balloon_once_even_after_restart(self):
+        mark(self.folder, "starter_seeded")
+        d = self._tray("Ctrl+Shift+K", "Ctrl+Shift+K")
+        d.finish("close")
+        d.form.Hide.assert_called_once()
+        d.finish("hide")
+        d.tray.ShowBalloonTip.assert_called_once()
+        self.assertIn("Ctrl + Shift + K", d.tray.BalloonTipText)
+        self.assertIn("托盘", d.tray.BalloonTipTitle)
+        self.assertEqual(read_onboarding(self.folder), dict(starter_seeded=True, tray_hint_shown=True))
+        again = self._tray()
+        again.finish("hide")
+        again.tray.ShowBalloonTip.assert_not_called()
+
+    def test_tray_silent_launch_minimize_and_disabled(self):
+        d = self._tray(silent=True)
+        d.finish("hide")
+        d.tray.ShowBalloonTip.assert_not_called()
+        d = self._tray()
+        d.finish("minimize")
+        d.cfg["close_to_tray"] = False
+        d.form.WindowState = 0
+        d.finish("hide")
+        d.tray.ShowBalloonTip.assert_not_called()
+        self.assertFalse(read_onboarding(self.folder)["tray_hint_shown"])
+
+    def test_tray_conflict_and_disabled_hotkey(self):
+        for key in ("", "Ctrl+Alt+M"):
+            with self.subTest(key=key):
+                d = self._tray(key)
+                d.finish("hide")
+                d.tray.ShowBalloonTip.assert_called_once()
+                self.assertNotIn("Ctrl", d.tray.BalloonTipText)
+                self.assertIn("托盘图标", d.tray.BalloonTipText)
+                (self.folder / "onboarding.json").unlink()
 
     def test_add_item_due_atomic_and_first_unpinned(self):
         pinned = self.api.add_item(2, "置顶")
@@ -151,13 +251,13 @@ class MemoTests(unittest.TestCase):
             b.close()
             other.close()
 
-    def _edge_desktop(self):
+    def _edge_desktop(self, *, start_hidden=False):
         from types import SimpleNamespace as NS
         from backend.desktop import DEFAULTS
         from backend.shell import Desktop
         inst = Mock()
         inst.requested.return_value = False
-        d = Desktop(self.window, inst, self.folder, dict(DEFAULTS, edge_hide=True), None)
+        d = Desktop(self.window, inst, self.folder, dict(DEFAULTS, edge_hide=True), None, start_hidden=start_hidden)
         d.ui = lambda call: call()
         self.api._desktop = d
         area = NS(Left=0, Right=1280, Top=0, Width=1280, Height=900)

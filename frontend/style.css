@@ -476,6 +476,7 @@ dialog form button { height: 36px; padding: 0 15px; }
 .face:has(details[open]), details[open] summary { touch-action: auto; }
 details[open] .content { user-select: text; cursor: text; }
 details:not([open]) .content {
+  text-wrap: balance;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .change-icon { padding: 3px 6px; margin-bottom: 8px; background: var(--field); font-size: 12px; color: var(--accent); }

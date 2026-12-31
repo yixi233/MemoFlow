@@ -54,6 +54,8 @@ def bridge(k, args):
         if v == "Ctrl+Alt+N":
             return dict(state, error="快捷键已被其他程序占用或系统保留，请换一组")
         state[name] = v
+        if name == "hotkey":
+            state["registered"] = v
         return state.copy()
     if k == "toggle_on_top":
         state["on_top"] = not state["on_top"]
@@ -622,6 +624,127 @@ with sync_playwright() as p:
     assert not errors, errors
     print("PASS custom categories, case and spaces, 320x420 dark/light and long names")
 
+
+    # 用真实的首次启动逻辑生成演示数据，不继承前面的演练内容。
+    from backend.onboarding import seed_starters
+    from backend.exports import snapshot
+    starter_db = Database(Path(tmp.name) / "first" / "memo_flow.db")
+    assert seed_starters(starter_db, is_new_db=True)
+    original = snapshot(starter_db)["items"]
+    api = MemoAPI(starter_db)
+    state.update(DEFAULTS, registered=DEFAULTS["hotkey"], autostart=False, error="")
+    preview = os.environ.get("MEMOFLOW_GUIDE_SHOTS")
+    page.set_viewport_size({"width":438, "height":652})
+    load_memo()
+    assert loc("#items .card").count() == 3
+    assert "#正事 明天取快递" in field.get_attribute("placeholder")
+    demo("01-starter-cards")
+    click("#today-tab")
+    assert loc(".day-group.due small").inner_text() == "1"
+    click("#memo-tab")
+    page.set_viewport_size({"width":438, "height":800})
+    click("#data-menu")
+    click("#guide-open")
+    guide = loc("#guide-dialog")
+    hotkey = loc("#guide-hotkey")
+    assert guide.is_visible() and guards[-1][1] and loc(".guide-card").count() == 4
+    assert hotkey.inner_text() == "Ctrl + Alt + M"
+    assert ev("()=>{const b=document.querySelector('#guide-body');return b.scrollHeight<=b.clientHeight+1}")
+    demo("02-guide-dialog")
+    key("Escape")
+    wait(140)
+    assert not guide.is_visible() and not guards[-1][1]
+    field.focus()
+    field.dispatch_event("compositionstart")
+    key("F1")
+    key("Control+/")
+    assert guide.is_hidden()
+    field.dispatch_event("compositionend")
+
+    def help_key(combo="F1"):
+        key(combo)
+        wait(180)
+        assert guide.is_visible() and guards[-1][1]
+
+    for choice, expected in [("Ctrl+Shift+Space", "Ctrl + Shift + Space"), ("", "已关闭")]:
+        help_key()
+        click("#guide-edit")
+        assert guide.is_hidden() and loc("#desktop-dialog").is_visible()
+        key("F1")
+        key("Control+/")
+        assert guide.is_hidden()
+        loc("#key-choice").select_option(choice)
+        wait(120)
+        click("#desktop-close")
+        help_key("Control+/")
+        assert hotkey.inner_text() == expected, hotkey.inner_text()
+        click("#guide-close")
+    state.update(hotkey="Ctrl+Alt+M", registered="", error="注册冲突")
+    help_key()
+    assert "冲突" in hotkey.inner_text()
+    key("Escape")
+    state.update(registered=state["hotkey"], error="")
+    print("PASS starter cards, Today, menu/F1/Ctrl+/, IME, Esc, guard, shortcut edit/disable/conflict")
+
+    for idx, view in enumerate(("today-tab", "history-toggle", "search-open", "trash-open")):
+        if view == "trash-open":
+            click("#data-menu")
+        click("#" + view)
+        help_key()
+        second = idx % 2
+        click("[data-example]:nth-child(%d)" % (second + 1))
+        assert guide.is_hidden() and loc("#app[data-view=active]:not(.today):not(.browsing)").count()
+        assert field.is_visible() and ev("document.activeElement.id") == "quick-input"
+        assert field.input_value() == ("周五之前交论文" if second else "#正事 明天修改代码")
+        assert loc(date_hint).is_visible() and loc(cat_hint).is_visible() == (not second)
+        assert ("写作" if second else "代码") in loc("#pick.suggested").get_attribute("title")
+        assert snapshot(starter_db)["items"] == original
+        field.fill("")
+    field.fill("#生活 明天买牛奶")
+    click(date_hint)
+    help_key()
+    click("[data-example]")
+    assert loc(date_hint).is_visible()
+    key("Escape")
+    assert field.input_value() == "#生活 明天买牛奶" and loc(date_hint).is_hidden()
+    assert "采购" in loc("#pick.suggested").get_attribute("title")
+    field.fill("")
+    key("Control+f")
+    wait(130)
+    key("Control+n")
+    wait(150)
+    assert ev("document.activeElement.id") == "quick-input"
+    field.fill("我的草稿")
+    help_key()
+    click("[data-example]")
+    field.press("Enter")
+    page.wait_for_function("document.querySelector('#quick-input').value === '我的草稿'")
+    assert api.get_view(2)["items"][0]["content"] == "修改代码"
+    field.fill("")
+    print("PASS four return paths, two live examples, no writes, draft/ignored token recovery, Ctrl+N")
+
+    for mode in ("light", "dark"):
+        page.set_viewport_size({"width":320, "height":420})
+        load_memo(mode)
+        assert field.get_attribute("placeholder") == "试试 #正事 明天取快递"
+        click("#data-menu")
+        click("#guide-open")
+        assert guide.is_visible()
+        assert ev("""() => {
+          const input = document.querySelector('#quick-input');
+          const ctx = document.createElement('canvas').getContext('2d');
+          const style = getComputedStyle(input);
+          ctx.font = style.fontSize + ' ' + style.fontFamily;
+          return ctx.measureText(input.placeholder).width <= input.clientWidth &&
+            [...document.querySelectorAll('html,#quick-input,#composer,#guide-dialog,#guide-body,.guide-card,.guide-keys,.guide-examples')]
+            .every(el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1);
+        }""")
+        loc("#guide-edit").scroll_into_view_if_needed()
+        assert loc("#guide-close").bounding_box()["y"] >= 0
+        key("Escape")
+        wait(120)
+    assert not errors, errors
+    print("PASS 320x420 light/dark guide, input, menu and shortcut scrolling")
 
     b.close()
 tmp.cleanup()

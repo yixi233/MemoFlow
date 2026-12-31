@@ -6,6 +6,7 @@ from pathlib import Path
 from time import monotonic
 
 from .desktop import autostart, clamp, run_command, write_desktop
+from .onboarding import mark, read_onboarding, tray_tip
 
 
 TRIGGER = 6
@@ -13,7 +14,9 @@ SNAP_DISTANCE = 16
 
 
 class Desktop:
-    def __init__(self, window, instance, folder, cfg, icon):
+    def __init__(self, window, instance, folder, cfg, icon, *, start_hidden=False):
+        self._silent_start = start_hidden
+        self._hint_shown = read_onboarding(folder)["tray_hint_shown"]
         self.window, self.instance = window, instance
         self.folder, self.cfg, self.icon = folder, cfg, icon
         script = (
@@ -339,6 +342,7 @@ class Desktop:
             f.Show()
         if f.WindowState == self.F.FormWindowState.Minimized:
             f.WindowState = self.F.FormWindowState.Normal
+        self._silent_start = False
         f.BringToFront()
         f.Activate()
         activate(f.Handle.ToInt64())
@@ -411,7 +415,25 @@ class Desktop:
         elif command == "minimize" or not self.tray:
             self.form.WindowState = self.F.FormWindowState.Minimized
         else:
+            manual_hide = self.visible() and not self._silent_start and self.cfg["close_to_tray"]
             self.form.Hide()
+            if manual_hide and not self._hint_shown:
+                self._show_tray_hint()
+
+    def _show_tray_hint(self):
+        # 仅在实际隐藏后通知。Windows 可能通过专注助手屏蔽气泡。
+        self._hint_shown = True
+        try:
+            self.tray.BalloonTipTitle = "MemoFlow 已驻留系统托盘"
+            self.tray.BalloonTipText = tray_tip(self.cfg["hotkey"], self.keys.key if self.keys else "")
+            self.tray.ShowBalloonTip(4000)
+        except Exception:
+            # 通知服务不可用不能中断正常隐藏或退出。
+            return
+        try:
+            mark(self.folder, "tray_hint_shown")
+        except OSError:
+            self.error = "无法保存托盘提醒状态，本次运行不再提醒"
 
     def update_start(self, *_):
         try:

@@ -126,6 +126,13 @@ function bindNatural(input, categories, paintIcon) {
   return {
     refresh,
     title:()=>draft?.title || '',
+    capture:()=>({text:input.value,ignored:{...ignored}}),
+    fill({text,ignored:skip = {}}) {
+      revision++;
+      input.value = text;
+      ignored = {...skip};
+      refresh();
+    },
     snapshot() {
       refresh(); // 包括窗口挂起期间跨过午夜的情形
       return {...draft,revision};

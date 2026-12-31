@@ -8,6 +8,7 @@ import webview
 
 from backend.api import MemoAPI
 from backend.db import Database
+from backend.onboarding import seed_starters
 from backend.preferences import read_theme, window_color
 
 
@@ -21,7 +22,11 @@ def run(instance, data):
     frontend = Path(__file__).resolve().parent / "frontend"
 
     try:
-        api = MemoAPI(Database(data / "memo_flow.db"))
+        path = data / "memo_flow.db"
+        is_new_db = not path.exists()
+        db = Database(path)
+        seed_starters(db, is_new_db=is_new_db)
+        api = MemoAPI(db)
     except Exception as exc:
         # --windowed 没有控制台，必须在创建 WebView 前报告失败。
         if os.name != "nt":
@@ -34,8 +39,9 @@ def run(instance, data):
     theme = read_theme(data)
     index = frontend / "index.html"
     # 用 file URI 直接读取本地文件，避免启动回环 HTTP 服务。
+    start_hidden = bool(instance and "--tray" in sys.argv[1:])
     window = webview.create_window(
-        hidden=bool(instance and "--tray" in sys.argv[1:]),
+        hidden=start_hidden,
         title="Memo Flow",
         url=index.as_uri() + "#" + theme,
         js_api=api,
@@ -50,7 +56,8 @@ def run(instance, data):
     if instance:
         from backend.desktop import read_desktop
         from backend.shell import Desktop
-        service = Desktop(window, instance, data, read_desktop(data), frontend / "memo.ico")
+        service = Desktop(window, instance, data, read_desktop(data), frontend / "memo.ico",
+                          start_hidden=start_hidden)
         api._desktop = service
         window.events.before_show += service.setup
     # 某些受限桌面无法启动 WebView2 的子进程。只在首次连接超时时

@@ -1,6 +1,28 @@
-# MemoFlow v0.7.1
+# MemoFlow v0.7.2
 
-适用于 Windows x64，运行需要 Microsoft Edge WebView2 Runtime。本次交付为 v0.7.1 贴边修订源码。此前生成的同版本 EXE 不包含此次修改。界面、图标和数据库操作都在本机完成，无须联网、账户或本地服务。支持跟随系统、浅色、深色三种模式。
+MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句话即可分类、设定截止日并推荐图标。每天可以从各个分类中选出三件专注事项。界面、图标和数据都在本机，无须联网或登录。运行需要 Microsoft Edge WebView2 Runtime，支持跟随系统、浅色与深色模式。
+
+## 第一次打开
+
+在「闪念」中试着右滑完成第一张卡、左滑查看操作，或点开它阅读备注。按住第二张卡 0.2 秒上下拖动，也可以拖动六点手柄。第三张卡在本地当天截止，切到「今天」就能看到。
+
+[首次启动](docs/previews/v0.7.2/01-starter-cards.png) · [使用指南与快捷键](docs/previews/v0.7.2/02-guide-dialog.png)
+
+- 这三张卡与普通备忘一样可以修改、完成、删除和导出。只有启动前不存在数据库、尚未记录发卡状态且建库后没有任何条目时才会写入。已有库即使为空也不会补卡，清空或导入备份后不会重发。
+- 输入框提示会在窗口宽度不超过 350 像素时缩短。鼠标停在按钮上可以查看功能说明。
+- 打开「⋯ → 使用指南与快捷键」，或按 F1、Ctrl + /。点任一示例会回到未完成视图并显示预览。按回车或点击添加才会保存。已有输入会暂存在当前窗口，焦点在输入框时按 Esc 可恢复，提交示例后也会恢复。彻底退出前请保存需要保留的内容。
+- 速查表显示全局快捷键的实际注册状态，点「修改」进入桌面设置。中文输入法正在拼词或已有弹窗时，指南不会抢焦点。窄窗可在指南内上下滚动。
+- 启用关闭到托盘后，首次手动隐藏会请求一次 Windows 通知。只有注册成功才提示当前热键，其他情况提示点击托盘图标。静默启动不会触发。系统通知设置可能影响气泡显示。
+- 本机引导状态保存在 `%LOCALAPPDATA%\MemoFlow\onboarding.json`，只记录 `starter_seeded` 和 `tray_hint_shown`。写入采用同目录临时文件加原子替换。损坏时按未标记读取，已有数据库仍阻止补卡。该文件不参与 JSON 导入导出，不改变外观和桌面偏好。
+
+| 快捷键 | 操作 |
+| --- | --- |
+| Ctrl + Alt + M（默认） | 全局呼出或收起 |
+| Ctrl + N / Ctrl + F | 回到输入框 / 全局搜索 |
+| Ctrl + Z | 撤回最近操作，最多 64 步。编辑文字时执行文本撤销 |
+| Alt + ↑ / ↓ | 手柄聚焦时在同组调整顺序 |
+| F1 / Ctrl + / | 打开指南 |
+| Esc | 逐层退出弹窗、操作槽或次级视图。开启关闭到托盘时，空闲状态可隐藏窗口 |
 
 ## 自然语言快速记录
 
@@ -129,11 +151,11 @@
 
 1. 先退出旧版。各版本共用 `%LOCALAPPDATA%\MemoFlow\memo_flow.db`，不要同时运行。
 
-2. v0.7.1 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
+2. v0.7.2 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
 
 3. 若需回到旧版，退出两个程序，先将整个数据目录复制到安全位置。另建空的 MemoFlow 数据目录，放入升级前的备份副本，改名为 `memo_flow.db` 后启动旧版。备份只包含升级前的数据。
 
-4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.7.1（不含），涵盖 0.3.x、0.4.0、0.5.x、0.6.0 和 0.7.0。检测到同系列 0.7.1 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
+4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.7.2（不含），涵盖 0.3.x、0.4.0、0.5.x、0.6.0、0.7.0 和 0.7.1。检测到同系列 0.7.2 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
 
 ## 交互
 
@@ -162,7 +184,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-验收通过后，先彻底退出程序。在尚无同名发行包的源码目录运行以下命令，一次生成 EXE、MSI、免安装 ZIP 和校验文件。
+构建前先彻底退出程序。在尚无同名发行包的源码目录运行以下命令，一次生成 EXE、MSI、免安装 ZIP 和校验文件。
 
 ```powershell
 powershell.exe -NoProfile -File .\packaging\build-release.ps1 -Python .\.venv\Scripts\python.exe
@@ -175,17 +197,17 @@ powershell.exe -NoProfile -File .\packaging\build-release.ps1 -Python .\.venv\Sc
 .\dist\MemoFlow.exe
 ```
 
-验收后构建 MSI。
+使用同一 EXE 构建 MSI。
 
 ```powershell
-powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.7.1-Setup-x64.msi
+powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.7.2-Setup-x64.msi
 ```
 
 构建 MSI 使用 Windows 自带的 makecab 和 Windows Installer。脚本不会覆盖已有安装包，重复构建请换一个新的输出路径。版本资源与 MSI 产品版本分别维护在 packaging/version.txt 和 packaging/build-msi.ps1 中。
 
 普通启动若 8 秒内没有连上前端，会关闭空白窗口，用兼容模式重试一次。自设 WebView2 启动参数时不自动重试。在需要兼容模式的机器上可以用 `.\dist\MemoFlow.exe --compat` 或 `.\.venv\Scripts\python.exe main.py --compat` 直接启动。此模式仅对本次进程生效，使用单进程和软件渲染。
 
-### 用空白测试库验证
+### 用独立数据目录验证
 
 测试套件自动使用独立的临时目录。若要手动验收，又不想连接现有数据库，另开 PowerShell，进入 memo_flow 后执行以下命令，验证完退出这个 PowerShell。
 
@@ -194,23 +216,12 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 .\.venv\Scripts\python.exe main.py
 ```
 
-依次验证三条记录。输入「取快递」点击右侧按钮，应带包裹图标。输入「调试代码」点「不使用图标」再回车，应无图标。输入「买牛奶」回车，应带购物车图标。新建 5 个以上分类并切换。展开编辑备注、选中文字，再收起并连续完成、移入暂存、删除。悬停撤回栏 8 秒，逐步撤回并比对数量。导出两种格式，退出重开检查数据。
+首次打开应只有三张新手卡。再依次验证三条记录。输入「取快递」点击右侧按钮，应带包裹图标。输入「调试代码」点「不使用图标」再回车，应无图标。输入「买牛奶」回车，应带购物车图标。新建 5 个以上分类并切换。展开编辑备注、选中文字，再收起并连续完成、移入暂存、删除。悬停撤回栏 8 秒，逐步撤回并比对数量。导出两种格式，退出重开检查数据。
 
-### v0.7.1 自测记录
+### 版本与回归范围
 
-- Windows x64，Python 3.14，pywebview 6.2.1。53 项单元测试全部通过。贴边用例覆盖越界立即收起、屏内轻贴、移动事件漏报与重入、输入和弹窗保护、触发边防抖、原生按键、负坐标工作区与最小化保存。录入用例验证单次插入带截止日、普通区首位、无效日期与不存在的分类零写入。数据库版本仍为 3。
-- Edge 浏览器集成测试使用真实 MemoAPI 和临时 SQLite，桌面接口模拟。通过标题栏拖动保护、丢失 pointerup 后的移动与离开自愈、六条录入、取消与重置、未知标签、空标题拦截、中文合成事件、跨分类计数与提醒、「今天」分组、星期与跨年、闰日、长分类名和 320 × 420 双主题检查。原桌面回归及今日专注测试也已通过。本机通过临时 Windows 管道适配启动测试事件循环，应用未引入额外依赖。
-- WebView2 兼容模式使用隔离数据目录，向注册了 Ctrl + Alt + N 的接收窗投递 WM_HOTKEY，验证快速呼出、失焦草稿保护、真实桥接写入、提示、明天分组与解除保护。未用物理按键或真实输入法手工选词。退出时 WebView2 临时指标文件短暂占用，已清理。
-- 在 2560 × 1390 工作区内使用真实 WinForms 窗口和 Win32 矩形查询。程序将窗口向左推出 80 像素、向右推出 130 和 76 像素，模拟鼠标停在原标题栏。三次均在松手检查时收至 6 像素，配置中保存靠边展开位置。右侧 130 像素用例还清空了移动标记并保留旧坐标。另验证了输入草稿保护、屏内轻贴 12 像素后的延迟收起和移入展开。未进行物理拖动或多屏混合 DPI 实机测试。
-- UpgradeCode 保持 {BDB0849C-E9A3-448B-86F4-B2910CCDC775}，ProductCode 为 {2CAFE8CF-965E-4AE7-9878-9433291043EE}。安装脚本检查范围为 [0.0.0, 0.7.1) 和 [0.7.1, +∞)。本次仅交付源码与验收材料，尚未打包或覆盖安装。
-
-### v0.7.0 历史验收记录
-
-- Windows x64，Python 3.14，pywebview 6.2.1，PyInstaller 6.22.3。44 项 unittest 全部通过。涉及并发抢占名额、完成与恢复、回收站名额冲突、跨年、快照往返和异常扩展数据。测试使用隔离目录。
-- Edge 浏览器集成测试通过。页面接入临时 SQLite 和真实 MemoAPI，模拟桌面接口。验证三次挑选、右滑完成、原分类计数、8 秒撤回、3/3 鼓励、编辑与截止日重新分区、移动与撤回、模拟跨日、320 × 420 双主题横向布局与既有交互。三张演示图由浏览器测试生成。
-- WinForms / WebView2 兼容模式实测通过。应用内脚本验证挑选弹窗阻止贴边、完成及撤回、托盘新建闪念回调、热键消息退出「今天」并聚焦输入框。默认 Ctrl + Alt + M 在本机被占用，使用隔离配置注册 Ctrl + Alt + N，向接收窗投递 WM_HOTKEY，未验证物理按键和前台抢焦。正式默认值保持不变。一次调试退出时 WebView2 临时指标文件清理被拒绝，测试数据库与应用退出未受影响。
-- 原生验收 EXE 已验证版本资源以及 --compat --tray 静默启动，再启动唤醒同一窗口并退出释放锁。未签名。未生成 MSI 或免安装发行包，也未执行覆盖升级。升级家族保持不变，产品代码更新为 {BBC3AE1C-52D0-4B7B-9EC7-4CEF2E5F1513}。
-
+- 数据库保持 user_version = 3。测试覆盖首次启动、空库升级、恢复后去重、原子写入失败、静默启动、托盘提醒与热键冲突，并保留原有日期、排序、备份及贴边测试。
+- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{7C2B29B3-81FB-4EA7-82BF-4E3D4E840662}`。MF_OLD 识别 [0.0.0, 0.7.2)，MF_NEW 识别 0.7.2 及更新版本。
 
 ### 复跑浏览器测试
 
@@ -219,7 +230,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ```powershell
 .\.venv\Scripts\python.exe -m pip install playwright
 .\.venv\Scripts\python.exe -m playwright install chromium
-$env:MEMOFLOW_NATURAL_SHOTS = "docs\previews\v0.7.1"
+$env:MEMOFLOW_GUIDE_SHOTS = "docs\previews\v0.7.2"
 .\.venv\Scripts\python.exe tests\desktop_ui.py
 ```
 
@@ -244,7 +255,7 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 
 准备一条置顶、三条普通备忘。轻点正文和卡片内边距，确认都能展开。立即左右滑，确认管理与完成仍可用。按住普通卡片右上留白，等描边出现后拖到置顶卡片上，松手后应只到普通区第一位。按住后原地松手应保持收起，下一次点击正常。按住唯一的置顶卡片应不浮起。展开后分别编辑标题和备注，点击内边距，确认已保存并收起。
 
-- `tests/test_memo.py` 共 53 项。临时库覆盖迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
+- `tests/test_memo.py` 共 60 项。临时库覆盖迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
 
 - 在编辑标题时选中文字、拖动和横向滚动。确认卡片保持原位，输入法确认候选词后继续输入。归档后检查只读状态。
 
@@ -253,6 +264,9 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 - 自定义分类改为与已有分类仅大小写不同的同名值应失败，保留原名只换色应成功。内置分类不显示编辑入口。
 
 ## 源码导航
+
+- backend/onboarding.py 处理新手卡、状态标记与托盘提示文案。main.py 在打开数据库前判断是否已有数据文件。
+- frontend/guide.js 和 guide.css 负责指南、动态快捷键和窄窗提示。试玩复用 app.js 的视图切换与 natural.js 的解析预览。
 
 - backend/focus.py 负责本地日历分组、候选查询、专注名额和恢复冲突。
 - frontend/today.js 与 today.css 负责标题区、今日分区、进度及原生挑选对话框。app.js 复用卡片编辑和滑动逻辑。

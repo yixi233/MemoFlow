@@ -346,6 +346,7 @@
     $('#view-title').textContent = done ? '已完成' : today ? '今天' : '我的备忘';
     $('#history-toggle').setAttribute('aria-pressed', String(done));
     $('#history-toggle span').textContent = done ? '返回' : '已完成';
+    $('#history-toggle').title = done ? '返回备忘' : '已完成';
     $('#history-toggle use').setAttribute('href', done ? '#undo-icon' : '#history');
     $('#archive-caption').hidden = !done;
     if (done) rhythm.overview(view.stats);
@@ -463,6 +464,7 @@
     picker.style.top = Math.max(6,Math.min(y,innerHeight-h-6)) + 'px';
   }
   pick.onclick = () => showPicker(pick);
+  let previousDraft = null;
   const natural = bindNatural(input,()=>categories,title=>{
     if (!input.value) dismissed = false;
     refreshPick(title);
@@ -495,6 +497,7 @@
     chosen = '';
     dismissed = false;
     natural.reset(draft);
+    if (!input.value) restoreDraft();
     await render(current,false,!cross);
     if (cross) message('已记入「'+draft.category.name+'」'+(draft.due ? ' · '+draft.due.label : ''));
     input.focus();
@@ -757,11 +760,29 @@
       drafts.clear();
       chosen = '';
       dismissed = false;
+      previousDraft = null;
       natural.reset();
       await render(null,false,true,false);
       input.focus();
     }
   });
+
+  // 试玩和桌面呼出共用同一个返回路径，先保存编辑中的标题和备注。
+  async function focusComposer(idea = false) {
+    if (library.active()) library.leave();
+    const target = idea ? categories.find(c=>c.system_key === 'idea')?.id : current;
+    if (history || today || target !== current) await render(target,false,true,false);
+    input.focus({preventScroll:true});
+  }
+
+  function restoreDraft() {
+    if (!previousDraft) return;
+    ({chosen,dismissed} = previousDraft);
+    natural.fill(previousDraft);
+    previousDraft = null;
+    toast.hidden = true;
+    input.focus({preventScroll:true});
+  }
 
   const desktop = bindDesktop({
     api:()=>api, closePanel, message, report,
@@ -781,13 +802,28 @@
       enqueue(async () => {
         await flush();
         if (quick) {
-          if (library.active()) library.leave();
-          const target = action === 'idea' ? categories.find(c=>c.system_key === 'idea')?.id : current;
-          if (history || today || target !== current) await render(target,false,true,false);
-          input.focus({preventScroll:true});
-          return;
+          return focusComposer(action === 'idea');
         }
         await api.desktop_finish(action);
+      });
+    }
+  });
+
+  bindGuide({
+    desktop, report, closePanel,
+    blocked:()=>!api || busy || ordering.active(),
+    tryExample(text) {
+      gestures.reset();
+      change(async () => {
+        await focusComposer();
+        if (!previousDraft && (input.value || chosen || dismissed)) {
+          previousDraft = {...natural.capture(),chosen,dismissed};
+        }
+        chosen = '';
+        dismissed = false;
+        natural.fill({text});
+        input.setSelectionRange(text.length,text.length);
+        if (previousDraft) message('原草稿已暂存，按 Esc 恢复');
       });
     }
   });
@@ -797,6 +833,11 @@
     if (find) e.preventDefault();
     if (e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]')) return;
     if (find) { if (!e.repeat) library.search(); return; }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='n') {
+      e.preventDefault();
+      if (!e.repeat) window.memoDesktop('quick');
+      return;
+    }
     if (library.active()) {
       if (e.key === 'Escape' && !busy) {
         if (popup) closePanel();
@@ -807,6 +848,7 @@
     if (e.key === 'Escape') {
       if (popup) { const button = opener; closePanel(); button.focus(); return; }
       if (gestures.close()) return;
+      if (previousDraft && e.target === input) { e.preventDefault(); restoreDraft(); return; }
       if (e.target.matches('.editor')) e.target.blur();
       else if (history || today) change(()=>render(current,false,true,false));
       else if (!busy && !e.repeat && !input.value && !chosen && desktop.canHide() &&
@@ -816,10 +858,6 @@
         !e.target.matches('input,textarea') && !e.target.isContentEditable && stack.length) {
       e.preventDefault();
       if (!e.repeat) undo();
-    }
-    if (e.ctrlKey && e.key.toLowerCase()==='n' && !history) {
-      e.preventDefault();
-      window.memoDesktop('quick');
     }
   });
 

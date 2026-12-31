@@ -33,6 +33,7 @@ class MemoAPI:
     def __init__(self, database):
         self._db = database
         self._window = None
+        self._desktop = None
         self._connected = Event()
         self._window_lock = Lock()
         self._history_lock = Lock()
@@ -42,7 +43,49 @@ class MemoAPI:
     def _bind_window(self, window):
         self._window = window
 
+    def desktop_state(self):
+        d = self._desktop
+        return d.ui(d.state) if d else None
+
+    def desktop_option(self, name, value):
+        d = self._desktop
+        if d is None:
+            raise ValueError("此选项仅适用于 Windows 桌面版")
+        try:
+            return d.ui(lambda: d.option(name, value))
+        except (ValueError, OSError) as exc:
+            error = str(exc) if isinstance(exc, ValueError) else "无法保存桌面设置，请检查写入权限"
+            return {**d.ui(d.state), "error": error}
+
+    def desktop_guard(self, serial, protected, reduced):
+        d = self._desktop
+        if d:
+            def apply():
+                if serial > getattr(d, "_guard_id", -1):
+                    d._guard_id = serial
+                    d.guard, d.reduced = bool(protected), bool(reduced)
+                    if protected and d.offset:
+                        d.expand()
+            d.ui(apply)
+
+    def desktop_resize(self, width, height):
+        d = self._desktop
+        if d and all(type(n) is int and 0 < n < 100000 for n in (width, height)):
+            d.ui(lambda: d.resize(width, height))
+
+    def desktop_finish(self, command):
+        d = self._desktop
+        if d:
+            d.ui(lambda: d.finish(command))
+        elif command == "minimize":
+            self.minimize_window()
+        else:
+            self.close_window()
+
     def toggle_on_top(self):
+        if self._desktop:
+            d = self._desktop
+            return d.ui(lambda: d.option("on_top", not d.cfg["on_top"])["on_top"])
         with self._window_lock:
             def toggle():
                 self._window.on_top = not self._window.on_top
@@ -315,11 +358,21 @@ class MemoAPI:
                 db.execute("DELETE FROM items WHERE deleted_at IS NOT NULL")
             return self._invalidate(ids)
 
+    def _file_dialog(self, operation):
+        desktop = self._desktop
+        if not desktop:
+            return operation()
+        desktop.ui(lambda: desktop.native_dialog(True))
+        try:
+            return operation()
+        finally:
+            desktop.ui(lambda: desktop.native_dialog(False))
+
     def prepare_import(self):
         # 前端只能发起选择和提交一次性确认码，不能提供文件路径或替换数据。
         with self._history_lock:
             self._prepared = None
-            selected = choose_snapshot(self._window)
+            selected = self._file_dialog(lambda: choose_snapshot(self._window))
             if not selected:
                 return None
             name, data = selected
@@ -345,7 +398,7 @@ class MemoAPI:
             return backup
 
     def export(self, kind):
-        return export_data(self._db, self._window, kind)
+        return self._file_dialog(lambda: export_data(self._db, self._window, kind))
 
     def open_folder(self):
         os.startfile(str(self._db.path.parent))

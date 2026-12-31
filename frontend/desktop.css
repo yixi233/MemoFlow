@@ -1,0 +1,50 @@
+#data-panel #quit-app, #data-panel #quit-app svg { color: var(--danger); }
+#desktop-dialog { width: min(350px,94vw); padding: 18px; }
+#desktop-dialog h2 { font-size: 17px; }
+.desktop-switches { margin: 10px 0 15px; }
+.desktop-switches button {
+  width: 100%; text-align: left; justify-content: space-between; padding: 13px 1px;
+  font-size: 14px; font-weight: 600; border-radius: 0; border-bottom: 1px solid var(--line);
+}
+.desktop-switches small {
+  display: block; font-size: 11.5px; color: var(--sub); margin-top: 3px; font-weight: 400;
+}
+.desktop-switches i {
+  width: 36px; height: 21px; border-radius: 15px; flex: none; background: var(--ring);
+  padding: 3px; transition: background .16s;
+}
+.desktop-switches i::after {
+  content: ""; display: block; width: 15px; height: 15px; border-radius: 50%;
+  background: white; box-shadow: 0 1px 3px #25233a35; transition: transform .16s;
+}
+.desktop-switches [aria-checked=true] i { background: var(--brand); }
+.desktop-switches [aria-checked=true] i::after { transform: translateX(15px); }
+.desktop-switches button:hover span { color: var(--accent); }
+.key-setting, #key-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.key-setting label { font-size: 14px; font-weight: 600; }
+#key-choice, #key-recorder {
+  min-width: 0; color: var(--ink); border: 1px solid var(--line); background: var(--field);
+  font: inherit; font-size: 13px; padding: 7px; border-radius: 9px; cursor: pointer;
+}
+#key-choice:focus-visible, #key-recorder:focus { outline: 2px solid var(--accent); }
+#key-custom { margin-top: 10px; }
+#key-recorder { flex: 1; text-align: center; }
+#apply-key { padding: 7px 14px; font-size: 13px; }
+#desktop-dialog p { margin: 10px 0 0; font-size: 12px; }
+#desktop-error { color: var(--danger); }
+#resize-corner {
+  position: fixed; right: 0; bottom: 0; width: 15px; height: 15px; z-index: 4;
+  cursor: nwse-resize; touch-action: none;
+  background: repeating-linear-gradient(135deg, transparent 0 3px,var(--ring) 3px 4px);
+  clip-path: polygon(100% 15%,100% 100%,15% 100%);
+}
+.desktop-switches button { white-space: normal; gap: 10px; }
+.desktop-switches span { min-width: 0; }
+@media (prefers-reduced-motion:reduce) {
+  .desktop-switches i, .desktop-switches i::after { transition: none; }
+}
+@media (max-width:350px) {
+  #desktop-dialog { padding: 14px; }
+  #key-choice { max-width: 166px; }
+}
+#data-panel { max-height: calc(100vh - 46px); overflow-y: auto; }

@@ -1,0 +1,424 @@
+"""所有 WinForms 控件、消息窗口及定时器只在 pywebview 的 STA 线程操作。"""
+
+import json
+import sys
+from pathlib import Path
+from time import monotonic
+
+from .desktop import autostart, clamp, run_command, write_desktop
+
+
+class Desktop:
+    def __init__(self, window, instance, folder, cfg, icon):
+        self.window, self.instance = window, instance
+        self.folder, self.cfg, self.icon = folder, cfg, icon
+        script = (
+            None
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[1] / "main.py"
+        )
+        program = Path(sys.executable)
+        if script and program.with_name("pythonw.exe").exists():
+            program = program.with_name("pythonw.exe")
+        self.command = run_command(program, script)
+        self.ready = self.exiting = self.guard = self.reduced = False
+        self.dialogs = 0
+        self.edge = self.normal = self.dirty = self.left = self.changed = None
+        self.offset = 0
+        self.error = ""
+        self.waiting = None
+        self.until = 0
+        self.tray = self.keys = self.timer = None
+
+    def ui(self, fn):
+        from System import Action
+
+        result = []
+
+        def call():
+            try:
+                result.append(fn())
+            except Exception as exc:
+                result.append(exc)
+
+        if self.form.InvokeRequired:
+            self.form.Invoke(Action(call))
+        else:
+            call()
+        if isinstance(result[0], Exception):
+            raise result[0]
+        return result[0]
+
+    def setup(self):
+        self.form = self.window.native
+        try:
+            self._setup()
+        except Exception as exc:
+            self.error = "桌面服务初始化失败：" + str(exc)
+            self.window.hidden = False
+            self.cfg["close_to_tray"] = False
+            self.dispose()
+            self.exiting = False
+
+    def _setup(self):
+        from .windows import Hotkey
+        import System.Windows.Forms as Forms
+        from System.Drawing import Icon, Rectangle, Region
+
+        self.F = Forms
+        self.Rect, self.Region = Rectangle, Region
+        f = self.form
+        self.minimum = f.MinimumSize.Width, f.MinimumSize.Height
+        self.restore_bounds()
+        f.TopMost = self.cfg["on_top"]
+        self.menu = Forms.ContextMenuStrip()
+        self.toggle_item = self.menu.Items.Add("显示 / 隐藏窗口")
+        self.toggle_item.Click += self.toggle
+        self.idea_item = self.menu.Items.Add("新建闪念")
+        self.idea_item.Click += self.idea
+        self.menu.Items.Add(Forms.ToolStripSeparator())
+        self.start_item = self.menu.Items.Add("开机自启")
+        self.start_item.Click += self.toggle_start
+        self.menu.Items.Add(Forms.ToolStripSeparator())
+        self.quit_item = self.menu.Items.Add("彻底退出")
+        self.quit_item.Click += self.quit
+        self.menu.Opening += self.update_start
+        self.tray = Forms.NotifyIcon()
+        self.image = Icon(str(self.icon), 32, 32)
+        self.tray.Icon = self.image
+        self.tray.Text = "MemoFlow"
+        self.tray.ContextMenuStrip = self.menu
+        self.tray.MouseClick += self.tray_click
+        self.tray.Visible = True
+        self.keys = Hotkey(self.instance.name, self.hotkey)
+        try:
+            self.keys.change(self.cfg["hotkey"])
+        except ValueError as exc:
+            self.error = str(exc)
+        f.LocationChanged += self.moved
+        f.SizeChanged += self.moved
+        f.FormClosed += self.dispose
+        f.FormClosing += self.closing
+        self.timer = Forms.Timer()
+        self.timer.Interval = 100
+        self.timer.Tick += self.tick
+        self.timer.Start()
+        self.changed = monotonic()
+        self.until = self.changed + 1.3
+
+    def areas(self):
+        screens = sorted(self.F.Screen.AllScreens, key=lambda s: not s.Primary)
+        return [(r.X, r.Y, r.Width, r.Height) for r in (s.WorkingArea for s in screens)]
+
+    def restore_bounds(self):
+        c, f = self.cfg, self.form
+        rect = (c["x"], c["y"], c["width"] or f.Width, c["height"] or f.Height)
+        self.normal = clamp(rect, self.areas(), self.minimum)
+        f.StartPosition = self.F.FormStartPosition.Manual
+        f.Bounds = self.Rect(*self.normal)
+        self.remember()
+
+    def remember(self):
+        self.cfg.update(zip(("x", "y", "width", "height"), self.normal))
+        self.dirty = monotonic() + 0.42
+
+    def resize(self, width, height):
+        if self.offset or not self.visible():
+            return
+        f = self.form
+        area = self.F.Screen.FromControl(f).WorkingArea
+        f.Bounds = self.Rect(
+            *clamp(
+                (f.Left, f.Top, width, height),
+                [(area.Left, area.Top, area.Width, area.Height)],
+                self.minimum,
+            )
+        )
+
+    def persist(self):
+        write_desktop(self.folder, self.cfg)
+        self.dirty = None
+
+    def moved(self, *_):
+        f = self.form
+        if (
+            self.offset
+            or self.exiting
+            or getattr(self, "_sliding", False)
+            or f.WindowState != self.F.FormWindowState.Normal
+        ):
+            return
+        self.normal = (f.Left, f.Top, f.Width, f.Height)
+        self.edge = None
+        self.changed = monotonic()
+        self.remember()
+
+    def snap(self):
+        if not self.cfg["edge_hide"] or self.offset:
+            return
+        area = self.F.Screen.FromControl(self.form).WorkingArea
+        x, y, w, h = self.normal
+        side = min((-1, 1), key=lambda s: abs(x - (area.Left if s < 0 else area.Right - w)))
+        anchor = area.Left if side < 0 else area.Right - w
+        if abs(x - anchor) > 16:
+            self.edge = None
+            return
+        rect = clamp(
+            (anchor, y, w, h), [(area.Left, area.Top, area.Width, area.Height)], self.minimum
+        )
+        self.form.Bounds = self.Rect(*rect)
+        self.normal, self.edge = rect, side
+        self.remember()
+        self.left = None
+        self.until = monotonic() + 0.65
+
+    def slide(self, offset):
+        if self.offset == offset:
+            return
+        f = self.form
+        x, y, w, h = self.normal
+        # 在相邻显示器交界处裁剪滑出的部分，避免跑到另一块屏幕。
+        self._sliding = True
+        try:
+            self.offset = offset
+            f.Left = x + offset
+            f.Region = (
+                self.Region(self.Rect(max(0, -offset), 0, w - abs(offset), h)) if offset else None
+            )
+            # 收起时让触发边始终可达，展开后还原用户的置顶选择。
+            if f.TopMost != bool(offset or self.cfg["on_top"]):
+                f.TopMost = bool(offset or self.cfg["on_top"])
+        finally:
+            self._sliding = False
+
+    def expand(self):
+        self.slide(0)
+        self.left = None
+        self.until = monotonic() + 1.2
+
+    def native_dialog(self, opening):
+        self.dialogs = max(0, self.dialogs + (1 if opening else -1))
+        if opening:
+            self.expand()
+        else:
+            self.until = monotonic() + 0.65
+
+    def tick(self, *_):
+        if self.exiting:
+            return
+        now, f = monotonic(), self.form
+        if self.instance.requested():
+            self.show()
+        if self.dirty and now >= self.dirty:
+            try:
+                self.persist()
+            except OSError:
+                self.dirty = now + 5
+                self.error = "桌面配置暂时无法写入，请检查数据目录"
+        if self.timer.Interval != 100:
+            self.timer.Interval = 100
+        if not f.Visible or f.WindowState != self.F.FormWindowState.Normal:
+            return
+        pressed = self.F.Control.MouseButtons != getattr(self.F.MouseButtons, "None")
+        if self.changed and not pressed and now - self.changed >= 0.12:
+            self.snap()
+            self.changed = None
+        if not self.edge or not self.cfg["edge_hide"]:
+            return
+        x, y, w, h = self.normal
+        pos = self.F.Cursor.Position
+        inside = x <= pos.X < x + w and y <= pos.Y < y + h
+        if self.offset and inside:
+            inside = pos.X < x + w + self.offset if self.edge < 0 else pos.X >= x + self.offset
+        if abs(self.offset) == w - 6 and not inside and not self.guard:
+            return  # 已完全收起时，其他应用中的点击不会唤出窗口。
+        safe = (
+            self.ready
+            and not self.guard
+            and not self.dialogs
+            and not pressed
+            and not self.menu.Visible
+            and f.Enabled
+            and now >= self.until
+        )
+        if inside or not safe:
+            self.left = None
+            if inside and self.offset:
+                self.until = now + 0.4
+        elif self.left is None:
+            self.left = now
+        target = self.edge * (w - 6) if self.left and now - self.left > 0.52 else 0
+        if target != self.offset:
+            self.timer.Interval = 16
+            delta = target - self.offset
+            step = delta if self.reduced or abs(delta) < 5 else round(delta * 0.34)
+            self.slide(self.offset + step)
+
+    def send(self, command):
+        if not self.ready:
+            self.waiting = command
+            return
+        self.form.webview.CoreWebView2.ExecuteScriptAsync(
+            "window.memoDesktop(" + json.dumps(command) + ")"
+        )
+
+    def show(self, command=None):
+        from .windows import activate
+
+        f = self.form
+        self.expand()
+        if not f.Visible:
+            f.Show()
+        if f.WindowState == self.F.FormWindowState.Minimized:
+            f.WindowState = self.F.FormWindowState.Normal
+        f.BringToFront()
+        f.Activate()
+        activate(f.Handle.ToInt64())
+        f.webview.Focus()
+        if command:
+            self.send(command)
+
+    def visible(self):
+        return self.form.Visible and self.form.WindowState != self.F.FormWindowState.Minimized
+
+    def tray_click(self, _, args):
+        if args.Button == self.F.MouseButtons.Left:
+            self.toggle()
+
+    def toggle(self, *_):
+        if self.visible() and not self.offset:
+            self.send("hide")
+        else:
+            self.show()
+
+    def hotkey(self):
+        from .windows import foreground
+
+        if self.exiting or self.dialogs or not self.form.Enabled:
+            return
+        if self.visible() and not self.offset and foreground() == self.form.Handle.ToInt64():
+            self.send("hide" if self.cfg["close_to_tray"] else "minimize")
+        else:
+            self.show("quick")
+
+    def idea(self, *_):
+        self.show("idea")
+
+    def quit(self, *_):
+        if self.ready:
+            self.send("quit")
+        else:
+            self.finish("quit")
+
+    def closing(self, sender, args):
+        if self.exiting or not self.ready or args.CloseReason != self.F.CloseReason.UserClosing:
+            return
+        args.Cancel = True
+        self.send("close")
+
+    def finish(self, command):
+        if command not in ("close", "hide", "quit", "minimize"):
+            raise ValueError("未知窗口操作")
+        if self.exiting:
+            return
+        if command == "close":
+            command = "hide" if self.cfg["close_to_tray"] and self.tray else "quit"
+        self.expand()
+        try:
+            self.persist()
+        except OSError:
+            self.error = "无法写入桌面配置，已保存备忘"
+        if command == "quit":
+            self.dispose()
+            from System import Action
+
+            self.form.BeginInvoke(Action(lambda: self.form.Close()))
+        elif command == "minimize" or not self.tray:
+            self.form.WindowState = self.F.FormWindowState.Minimized
+        else:
+            self.form.Hide()
+
+    def update_start(self, *_):
+        try:
+            self.start_item.Checked = autostart(self.command)
+        except OSError:
+            self.error = "无法读取开机自启设置"
+
+    def toggle_start(self, *_):
+        try:
+            self.option("autostart", not autostart(self.command))
+            self.send("refresh")
+        except (OSError, ValueError):
+            self.error = "无法更改开机自启，请检查当前用户的注册表权限"
+            self.show("settings")
+
+    def state(self):
+        if not self.ready:
+            self._guard_id = -1
+        self.ready = True
+        if self.waiting:
+            command, self.waiting = self.waiting, None
+            self.send(command)
+        try:
+            startup = autostart(self.command)
+        except OSError:
+            startup = False
+            self.error = "无法读取开机自启设置"
+        return {
+            **self.cfg,
+            "autostart": startup,
+            "error": self.error,
+            "registered": self.keys.key if self.keys else "",
+        }
+
+    def option(self, name, value):
+        if not self.keys or not self.tray:
+            raise ValueError(self.error or "桌面服务尚未就绪，请重启程序")
+        if name == "autostart":
+            if type(value) is not bool or autostart(self.command, value) != value:
+                raise ValueError("开机自启未能保存，请检查当前用户权限")
+            self.update_start()
+        elif name in ("edge_hide", "close_to_tray", "on_top", "hotkey"):
+            old = self.cfg[name]
+            if name == "hotkey":
+                value = self.keys.change(value)
+            elif type(value) is not bool:
+                raise ValueError("设置值无效")
+            self.cfg[name] = value
+            try:
+                self.persist()
+            except OSError:
+                self.cfg[name] = old
+                if name == "hotkey":
+                    self.keys.change(old)
+                raise
+            if name == "edge_hide":
+                self.expand()
+                self.edge = None
+                if value:
+                    self.snap()
+            if name == "on_top":
+                self.form.TopMost = value
+        else:
+            raise ValueError("未知桌面设置")
+        self.error = (
+            ""
+            if self.keys and self.keys.key == self.cfg["hotkey"]
+            else "快捷键已被其他程序占用，请换一组"
+        )
+        return self.state()
+
+    def dispose(self, *_):
+        self.exiting = True
+        if self.timer:
+            self.timer.Stop()
+            self.timer.Dispose()
+        if self.tray:
+            self.tray.Visible = False
+            self.tray.Dispose()
+            self.menu.Dispose()
+            if hasattr(self, "image"):
+                self.image.Dispose()
+        if self.keys:
+            self.keys.dispose()
+        self.tray = self.keys = self.timer = None

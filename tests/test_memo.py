@@ -28,6 +28,227 @@ class MemoTests(unittest.TestCase):
     def counts(self):
         return [c["count"] for c in self.api.get_view()["categories"]]
 
+    def test_desktop_preferences(self):
+        from backend.desktop import read_desktop, write_desktop, DEFAULTS
+        from backend.preferences import read_theme
+        self.api.set_theme("dark")
+        previous = self.path.read_bytes()
+        theme = (self.folder/"appearance.json").read_bytes()
+        self.assertEqual(read_desktop(self.folder), DEFAULTS)
+        cfg = dict(DEFAULTS, x=-900, y=200, width=410, height=728, on_top=True,
+                   close_to_tray=False, hotkey="", edge_hide=True)
+        write_desktop(self.folder, cfg)
+        self.assertEqual(read_desktop(self.folder), cfg)
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.assertEqual((self.folder/"appearance.json").read_bytes(), theme)
+        self.assertEqual(read_theme(self.folder), "dark")
+        self.assertEqual(snapshot(self.db)["schema_version"], 3)
+        for bad in ("[", "[]", '{"hotkey":"R","width":false,"on_top":"false"}'):
+            (self.folder/"desktop.json").write_text(bad, encoding="utf-8")
+            self.assertEqual(read_desktop(self.folder), DEFAULTS)
+
+    def test_clamp_geometry(self):
+        from backend.desktop import clamp
+        primary = (0, 0, 1920, 1040)
+        second = (-1600, 20, 1600, 880)
+        normal = (-1050, 45, 410, 690)
+        self.assertEqual(clamp(normal, [primary, second]), normal)
+        self.assertEqual(clamp(normal, [primary]), (0, 45, 410, 690))
+        self.assertEqual(clamp((0, 0, 2200, 1200), [primary]), primary)
+        self.assertEqual(clamp((1900, 980, 1, -5), [primary]), (1600, 620, 320, 420))
+        self.assertEqual(clamp((None, None, 396, 652), [primary]), (762, 194, 396, 652))
+
+    def test_global_hotkey(self):
+        from backend.desktop import parse_hotkey
+        self.assertEqual(parse_hotkey("alt + ctrl + m"), ("Ctrl+Alt+M", 3, 77))
+        self.assertEqual(parse_hotkey("Ctrl+Shift+Space"), ("Ctrl+Shift+Space", 6, 32))
+        self.assertEqual(parse_hotkey("Win+F8"), ("Win+F8", 8, 119))
+        self.assertEqual(parse_hotkey(""), ("", 0, 0))
+        for value in ("Ctrl", "J", "Ctrl+F20", "Alt+Alt+X", None, True, "Alt++N"):
+            with self.assertRaises(ValueError):
+                parse_hotkey(value)
+
+    def test_autostart_value(self):
+        from backend.desktop import RUN, autostart, run_command
+        import sys
+        from unittest.mock import MagicMock
+        reg = MagicMock()
+        command = run_command(r"C:\Program Files\Memo Flow\MemoFlow.exe")
+        self.assertEqual(command, r'"C:\Program Files\Memo Flow\MemoFlow.exe" --tray')
+        self.assertEqual(run_command("pythonw.exe", r"C:\My App\main.py"),
+                         r'pythonw.exe "C:\My App\main.py" --tray')
+        reg.QueryValueEx.side_effect = [FileNotFoundError(), (command,reg.REG_SZ), FileNotFoundError()]
+        with patch.dict(sys.modules, {"winreg": reg}):
+            self.assertFalse(autostart(command))
+            self.assertTrue(autostart(command, True))
+            reg.CreateKeyEx.assert_called_once_with(reg.HKEY_CURRENT_USER, RUN, 0, reg.KEY_SET_VALUE)
+            reg.SetValueEx.assert_called_once_with(reg.CreateKeyEx().__enter__(),
+                                                   "MemoFlow", 0, reg.REG_SZ, command)
+            self.assertFalse(autostart(command, False))
+            reg.DeleteValue.assert_called_once_with(reg.OpenKey().__enter__(), "MemoFlow")
+
+    def test_instance_identity(self):
+        from backend.desktop import instance_name
+        self.assertEqual(instance_name(self.folder), instance_name(self.folder/"child"/".."))
+        self.assertNotEqual(instance_name(self.folder), instance_name(self.folder/"sandbox"))
+
+    @unittest.skipUnless(__import__("os").name == "nt", "仅 Windows")
+    def test_instance_event(self):
+        from backend.windows import Instance
+        a = Instance(self.folder)
+        b = Instance(self.folder)
+        other = Instance(self.folder/"isolated")
+        try:
+            self.assertTrue(a.acquire())
+            self.assertFalse(b.acquire())
+            self.assertTrue(other.acquire())
+            self.assertTrue(a.requested())
+            self.assertFalse(a.requested())
+            self.assertFalse(other.requested())
+            a.close()
+            self.assertTrue(b.acquire())
+        finally:
+            a.close()
+            b.close()
+            other.close()
+
+    def test_edge_safety_and_geometry(self):
+        from types import SimpleNamespace as NS
+        from backend.desktop import DEFAULTS, read_desktop
+        from backend.shell import Desktop
+        inst = Mock()
+        inst.requested.return_value = False
+        d = Desktop(self.window, inst, self.folder, dict(DEFAULTS, edge_hide=True), None)
+        d.ui = lambda call: call()
+        self.api._desktop = d
+        area = NS(Left=0, Right=1280, Top=0, Width=1280, Height=900)
+        pos = NS(X=400, Y=300)
+        d.F = NS(FormWindowState=NS(Normal=0, Minimized=1), Control=NS(MouseButtons=0),
+                 MouseButtons=NS(**{"None":0}), Cursor=NS(Position=pos), Screen=NS(FromControl=lambda f: NS(WorkingArea=area)))
+        d.Rect = lambda *args: args
+        d.Region = lambda r: r
+        d.form = NS(Visible=True, Enabled=True, TopMost=False, WindowState=0, Left=880, Top=54)
+        d.timer = NS(Interval=100)
+        d.menu = NS(Visible=False)
+        d.minimum = (320, 420)
+        d.ready = d.reduced = True
+        d.normal = (880, 54, 396, 652)
+        d.snap()
+        self.assertEqual(d.normal, (884, 54, 396, 652))
+
+        def idle():
+            d.left, d.until = -1, 0
+            d.tick()
+
+        self.api.desktop_guard(4, True, True)
+        self.api.desktop_guard(3, False, True)
+        idle()
+        self.assertEqual(d.offset, 0)
+        self.api.desktop_guard(5, False, True)
+        def cancel_dialog():
+            idle()
+            self.assertEqual(d.offset, 0)
+            raise OSError("cancel")
+        with self.assertRaises(OSError):
+            self.api._file_dialog(cancel_dialog)
+        self.assertEqual(d.dialogs, 0)
+        for obj, name, value in [(d.form,"Enabled",False), (d.menu,"Visible",True),
+                                 (d.F.Control,"MouseButtons",1)]:
+            with patch.object(obj, name, value):
+                idle()
+                self.assertEqual(d.offset, 0)
+        idle()
+        self.assertEqual((d.form.Left, d.form.Region), (1274, (0,0,6,652)))
+        d.moved()
+        d.persist()
+        self.assertEqual(read_desktop(self.folder)["x"], 884)
+        pos.X = 1278
+        d.tick()
+        self.assertEqual((d.form.Left,d.offset,d.form.TopMost), (884,0,False))
+        d.normal = (6, 54, 396, 652)
+        d.snap()
+        idle()
+        self.assertEqual((d.form.Left, d.form.Region), (-390, (390,0,6,652)))
+        self.api.desktop_guard(6, True, False)
+        self.assertEqual((d.form.Left,d.offset), (0,0))
+        self.api.desktop_resize(2560, 123)
+        self.assertEqual(d.form.Bounds, (0,54,1280,420))
+        d.normal = (40, 54, 396, 652)
+        d.snap()
+        self.assertIsNone(d.edge)
+
+    def test_key_conflict_preserves_previous_registration(self):
+        import ctypes
+        import importlib.util
+        from unittest.mock import MagicMock
+        spec = importlib.util.spec_from_file_location("backend._test_win",
+                    Path(__file__).resolve().parents[1]/"backend"/"windows.py")
+        win = importlib.util.module_from_spec(spec)
+        with patch.object(ctypes, "WinDLL", create=True, side_effect=lambda *a, **k: MagicMock()), \
+             patch.object(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE, create=True):
+            spec.loader.exec_module(win)
+        key = win.Hotkey.__new__(win.Hotkey)
+        key.key, key.slot, key.hwnd = "Ctrl+Alt+M", 1, 123
+        win.register.return_value = False
+        with self.assertRaisesRegex(ValueError, "占用"):
+            key.change("Ctrl+Alt+N")
+        self.assertEqual(key.key, "Ctrl+Alt+M")
+        win.unregister.assert_not_called()
+        win.register.return_value = True
+        self.assertEqual(key.change("Ctrl+Alt+N"), "Ctrl+Alt+N")
+        win.unregister.assert_called_once_with(123, 1)
+        self.assertEqual(key.change(""), "")
+        win.unregister.assert_called_with(123, 2)
+
+    def test_compat_unlock_before_restart(self):
+        import main
+        import sys
+        from types import SimpleNamespace as NS
+        calls = []
+        instance = Mock()
+        instance.close.side_effect = lambda: calls.append("unlock")
+        def spawn(args, **options):
+            self.assertEqual(args[-2:], ["--compat", "--tray"])
+            self.assertEqual(options["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+            calls.append("spawn")
+        native = NS(Instance=lambda path: instance)
+        fake_os = NS(name="nt", getenv=lambda key: str(self.folder), environ={})
+        with patch.dict(sys.modules, {"backend.windows": native}), \
+             patch.object(main, "os", fake_os), patch.object(main, "run", return_value=True), \
+             patch.object(sys, "argv", ["main.py","--tray"]), \
+             patch.object(main, "subprocess", NS(Popen=spawn, CREATE_NO_WINDOW=0)):
+            main.main()
+            instance.acquire.return_value = False
+            main.main()
+        self.assertEqual(calls, ["unlock", "spawn"])
+
+    def test_hotkey_foreground_logic(self):
+        import sys
+        from types import SimpleNamespace as NS
+        from backend.desktop import DEFAULTS
+        from backend.shell import Desktop
+        d = Desktop(self.window, Mock(), self.folder, DEFAULTS.copy(), None)
+        d.F = NS(FormWindowState=NS(Minimized=1))
+        d.form = NS(Enabled=True, WindowState=0, Visible=True, Handle=NS(ToInt64=lambda:42))
+        d.send, d.show = Mock(), Mock()
+        win = NS(foreground=lambda:42)
+        with patch.dict(sys.modules, {"backend.windows":win}):
+            d.hotkey()
+            d.send.assert_called_once_with("hide")
+            d.cfg["close_to_tray"] = False
+            d.hotkey()
+            d.send.assert_called_with("minimize")
+            for field, value in (("Visible",False), ("WindowState",1)):
+                with patch.object(d.form, field, value):
+                    d.hotkey()
+            win.foreground = lambda:123
+            d.hotkey()
+            self.assertEqual(d.show.call_count, 3)
+            d.show.assert_called_with("quick")
+            d.form.Enabled = False
+            d.hotkey()
+            self.assertEqual(d.show.call_count, 3)
+
     def test_existing_v1(self):
         path = self.folder / "v1.db"
         with closing(sqlite3.connect(path)) as c, c:

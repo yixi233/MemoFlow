@@ -15,6 +15,8 @@
   <link rel="stylesheet" href="rhythm.css">
   <script defer src="rhythm.js"></script>
   <script defer src="reorder.js"></script>
+  <link rel="stylesheet" href="desktop.css">
+  <script defer src="desktop.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -184,11 +186,13 @@
         <button data-mode="light">浅色</button>
         <button data-mode="dark">深色</button>
       </div>
+      <button id="desktop-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>桌面与快捷键</button>
       <button id="trash-open"><svg><use href="#bin"/></svg>最近删除</button>
       <button data-export="md">导出 Markdown</button>
       <button data-export="json">导出 JSON 备份</button>
       <button id="import-open"><svg><use href="#import-icon"/></svg>从 JSON 导入恢复</button>
       <button data-export="folder">打开本地数据文件夹</button>
+      <button id="quit-app"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></svg>彻底退出</button>
     </section>
     <section id="picker" class="popup" hidden aria-label="场景图标">
       <div class="picker-top"><strong>场景图标</strong><button id="clear-icon">不使用图标</button></div>
@@ -241,6 +245,38 @@
       </div>
     </li>
   </template>
+
+  <div id="resize-corner" title="拖动调整窗口大小" hidden></div>
+  <dialog id="desktop-dialog" aria-labelledby="desktop-heading">
+    <div class="dialog-heading">
+      <h2 id="desktop-heading">桌面与快捷键</h2>
+      <button class="icon-btn" id="desktop-close" aria-label="关闭桌面设置"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="desktop-switches">
+      <button role="switch" aria-checked="false" data-setting="close_to_tray">
+        <span>关闭到系统托盘<small>点 × 隐藏窗口，备忘继续在后台运行</small></span><i></i>
+      </button>
+      <button role="switch" aria-checked="false" data-setting="autostart">
+        <span>开机自启<small>登录 Windows 后静默驻留托盘</small></span><i></i>
+      </button>
+      <button role="switch" aria-checked="false" data-setting="edge_hide">
+        <span>贴边自动隐藏<small>拖到屏幕左右边缘，移开鼠标后收起</small></span><i></i>
+      </button>
+    </div>
+    <div class="key-setting">
+      <label for="key-choice">全局快捷键</label>
+      <select id="key-choice">
+        <option value="Ctrl+Alt+M">Ctrl + Alt + M</option>
+        <option value="Ctrl+Alt+N">Ctrl + Alt + N</option>
+        <option value="Ctrl+Shift+Space">Ctrl + Shift + 空格</option>
+        <option value="custom">自定义…</option>
+        <option value="">关闭</option>
+      </select>
+    </div>
+    <div id="key-custom" hidden><input id="key-recorder" readonly placeholder="按下组合键" aria-label="录制快捷键"><button id="apply-key" class="primary">应用</button></div>
+    <p id="key-help">按一次呼出并聚焦输入框，再按一次收起。</p>
+    <p id="desktop-error" role="alert" hidden></p>
+  </dialog>
 
   <dialog id="due-dialog" aria-labelledby="due-title" aria-describedby="due-caption">
     <div class="dialog-heading">

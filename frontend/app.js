@@ -56,6 +56,7 @@
       }
       if (drafts.get(id) !== note) continue;
       drafts.delete(id);
+      desktop.guard();
       if (card) {
         $('.editor', card).removeAttribute('aria-invalid');
         noteSummary(card, note);
@@ -78,6 +79,7 @@
   function change(task, card = null) {
     if (busy || !api) return;
     busy = true;
+    desktop.guard();
     enqueue(async () => {
       try {
         await flush();
@@ -87,6 +89,7 @@
         throw error;
       } finally {
         busy = false;
+        desktop.guard();
       }
     });
   }
@@ -687,6 +690,34 @@
     }
   });
 
+  const desktop = bindDesktop({
+    api:()=>api, closePanel, message, report,
+    blocked:()=>busy || !!popup || ordering.active() || !!drafts.size,
+    command(action) {
+      if (!api) return;
+      const quick = action === 'quick' || action === 'idea';
+      // 关闭前先触发标题和备注的失焦提交，再等待此前排队的写入。
+      if (action === 'quit' && confirmBox.open) {
+        confirmBox.dispatchEvent(new Event('cancel', {cancelable:true}));
+      }
+      if (quick && $('dialog[open]')) return;
+      if (document.activeElement?.matches('.title-input,.editor')) document.activeElement.blur();
+      closePanel();
+      gestures.reset();
+      enqueue(async () => {
+        await flush();
+        if (quick) {
+          if (library.active()) library.leave();
+          const target = action === 'idea' ? categories.find(c=>c.system_key === 'idea')?.id : current;
+          if (history || target !== current) await render(target,false,true);
+          input.focus({preventScroll:true});
+          return;
+        }
+        await api.desktop_finish(action);
+      });
+    }
+  });
+
   document.addEventListener('keydown', e=>{
     const find = e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='f';
     if (find) e.preventDefault();
@@ -704,6 +735,8 @@
       if (gestures.close()) return;
       if (e.target.matches('.editor')) e.target.blur();
       else if (history) change(()=>render(current,false,true));
+      else if (!busy && !e.repeat && !input.value && !chosen && desktop.canHide() &&
+               !list.querySelector('details[open]')) window.memoDesktop('hide');
     }
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase()==='z' &&
         !e.target.matches('input,textarea') && !e.target.isContentEditable && stack.length) {
@@ -725,14 +758,8 @@
       $('#window-pin').title = onTop ? '取消窗口置顶' : '窗口置顶';
     } catch (error) { report(error); }
   };
-  $('#window-min').onclick = () => { if (api) api.minimize_window().catch(report); };
-  $('#window-close').onclick = () => {
-    if (!api) return;
-    enqueue(async () => {
-      await flush();
-      await api.close_window();
-    });
-  };
+  $('#window-min').onclick = () => window.memoDesktop('minimize');
+  $('#window-close').onclick = () => window.memoDesktop('close');
 
   async function start() {
     if (api || !window.pywebview?.api?.get_view) return;
@@ -743,12 +770,14 @@
       input.disabled = false;
       $('#composer button[type="submit"]').disabled = false;
       input.focus();
+      await desktop.start();
     } catch (error) {
       $('#empty h2').textContent = '未能加载备忘';
       $('#empty p').textContent = '请关闭并重新打开程序。';
       report(error);
     } finally {
       busy = false;
+      desktop.guard();
     }
   }
 

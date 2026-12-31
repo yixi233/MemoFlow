@@ -17,6 +17,8 @@
   <script defer src="reorder.js"></script>
   <link rel="stylesheet" href="desktop.css">
   <script defer src="desktop.js"></script>
+  <link rel="stylesheet" href="today.css">
+  <script defer src="today.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -116,7 +118,11 @@
     </header>
 
     <div class="heading">
-      <h1 id="view-title">我的备忘</h1>
+      <h1 id="view-title" hidden>我的备忘</h1>
+      <div class="day-tabs" role="group" aria-label="工作视图">
+        <button id="memo-tab" aria-pressed="true">备忘</button>
+        <button id="today-tab" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M7 3v4m10-4v4M3 10h18m-11 5h4"/></svg>今天</button>
+      </div>
       <button id="search-open" class="glass icon-btn" title="搜索全部备忘（Ctrl + F）" aria-label="搜索全部备忘"><svg><use href="#lens"/></svg></button>
       <button id="history-toggle" class="glass" aria-pressed="false">
         <svg><use href="#history"/></svg><span>已完成</span>
@@ -140,6 +146,10 @@
       <div id="matches" tabindex="0"></div>
     </section>
 
+    <section id="day-intro" hidden>
+      <div><h2 id="greeting"></h2><span id="day-date"></span></div>
+      <span id="day-total" role="status"></span>
+    </section>
     <nav class="categories" aria-label="备忘分类">
       <div id="category-list"></div>
       <button id="manage-categories" class="glass icon-btn" aria-label="添加或管理分类" title="添加或管理分类" aria-haspopup="dialog"><svg><use href="#plus"/></svg></button>
@@ -234,6 +244,7 @@
             <div class="edit-tools">
               <button class="change-icon" data-action="icon">设置场景图标</button>
               <button class="due-button" data-action="due" aria-haspopup="dialog">截止日</button>
+              <button class="focus-action" data-action="focus" aria-pressed="false"></button>
               <button class="collapse" aria-label="收起详情">收起<svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
             </div>
             <textarea class="editor" rows="2" aria-label="备注" placeholder="添加备注…" spellcheck="false"></textarea>
@@ -247,6 +258,18 @@
   </template>
 
   <div id="resize-corner" title="拖动调整窗口大小" hidden></div>
+  <dialog id="focus-picker" aria-labelledby="focus-heading">
+    <div class="dialog-heading">
+      <h2 id="focus-heading">选择专注事项</h2>
+      <button id="close-focus" class="icon-btn" aria-label="关闭挑选"><svg><use href="#close"/></svg></button>
+    </div>
+    <p id="focus-guide"></p>
+    <label class="focus-search"><svg><use href="#lens"/></svg>
+      <input id="focus-query" placeholder="搜索标题、备注或分类" aria-label="查找未完成备忘" autocomplete="off">
+    </label>
+    <div id="focus-options"></div>
+  </dialog>
+
   <dialog id="desktop-dialog" aria-labelledby="desktop-heading">
     <div class="dialog-heading">
       <h2 id="desktop-heading">桌面与快捷键</h2>

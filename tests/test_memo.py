@@ -742,5 +742,135 @@ class MemoTests(unittest.TestCase):
             start.assert_called_once_with(str(self.folder))
 
 
+    def test_focus_meta_merge_remove(self):
+        i = self.api.add_item(1, "计划采购")
+        original = {"budget": 42, "prefs": {"note": "继续保留", "flags": [True, None]}}
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET extra_meta=? WHERE id=?", (json.dumps(original), i))
+        before = snapshot(self.db)["items"][0]
+        self.api.set_focus(i, True)
+        self.api.set_focus(i, True)
+        item = snapshot(self.db)["items"][0]
+        meta = json.loads(item["extra_meta"])
+        self.assertEqual(meta, dict(original, focus_date=date.today().isoformat(), focus_order=1))
+        self.assertEqual(item["updated_at"], before["updated_at"])
+        self.api.set_focus(i, False)
+        self.assertEqual(json.loads(snapshot(self.db)["items"][0]["extra_meta"]),original)
+
+    def test_focus_limit_completion_and_release(self):
+        a,b,c,d = [self.api.add_item(n,"备忘"+str(n)) for n in range(1,5)]
+        for i in (c,a,b):
+            self.api.set_focus(i, True)
+        with self.assertRaisesRegex(ValueError,"选满"):
+            self.api.set_focus(d, True)
+        token = self.api.act(c,"complete")
+        with self.assertRaisesRegex(ValueError,"选满"):
+            self.api.set_focus(d, True)
+        view = self.api.get_view(today=True)
+        self.assertEqual((view["completed"],view["count"]), (1,2))
+        self.assertEqual([r["id"] for r in view["groups"]["focus"]],[c,a,b])
+        self.api.undo(token)
+        self.assertEqual(self.api.get_view(today=True)["completed"],0)
+        self.api.act(c,"complete")
+        self.api.act(c,"restore")
+        self.assertEqual(self.api.get_view(today=True)["count"],3)
+        for i in (a,b,c):
+            self.api.act(i,"complete")
+        self.assertEqual(self.api.get_view(today=True)["completed"],3)
+        self.api.set_focus(c,False)
+        with self.assertRaisesRegex(ValueError,"未完成"):
+            self.api.set_focus(c,True)
+        self.api.set_focus(d,True)
+        self.assertEqual(set(self.api.get_view()["focus_ids"]),{a,b,d})
+        self.assertEqual(self.api.focus_candidates(),[])
+
+    def test_focus_deleted_restore_conflicts(self):
+        a,b,c,d = [self.api.add_item(n,"事项") for n in range(1,5)]
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET extra_meta=? WHERE id=?", ('{"budget":42}',a))
+        for i in (a,b,c):
+            self.api.set_focus(i,True)
+        for restore in (self.api.undo,self.api.restore_trash):
+            token = self.api.act(a,"delete")
+            self.assertEqual(self.api.get_view(today=True)["count"],2)
+            self.assertEqual([r["id"] for r in self.api.focus_candidates()],[d])
+            self.api.set_focus(d,True)
+            restore(token if restore == self.api.undo else a)
+            self.assertEqual(set(self.api.get_view()["focus_ids"]),{b,c,d})
+            self.assertEqual(json.loads(self.api.get_view(1)["items"][0]["extra_meta"]),{"budget":42})
+            self.api.set_focus(d,False)
+            self.api.set_focus(a,True)
+        self.api.act(a,"delete")
+        self.api.restore_trash(a)
+        self.assertIn(a,self.api.get_view()["focus_ids"])
+
+    def test_today_groups_rollover_and_persistence(self):
+        start = date(2026,12,31)
+        with patch("backend.focus.local_day",return_value=start) as clock:
+            for i,offset in enumerate([0,-3,1,0,-2,1,None,0,0,3],1):
+                uid = self.api.add_item((i-1)%4+1, "任务"+str(i))
+                if offset is not None:
+                    self.api.set_due_date(uid,(start+timedelta(days=offset)).isoformat())
+                if i <= 3:
+                    self.api.set_focus(uid,True)
+            self.api.act(8,"complete")
+            self.api.act(9,"delete")
+            saved = snapshot(self.db)["items"]
+            def groups():
+                view = self.api.get_view(today=True)
+                return view["count"], {k:[r["id"] for r in v] for k,v in view["groups"].items()}
+            self.assertEqual(groups(), (5,dict(focus=[1,2,3],due=[4],overdue=[5],tomorrow=[6])))
+            clock.return_value = date(2027,1,1)
+            total, sections = groups()
+            self.assertEqual(total,6)
+            self.assertEqual(sections["focus"],[])
+            self.assertEqual(set(sections["due"]),{3,6})
+            self.assertEqual(set(sections["overdue"]),{1,2,4,5})
+            self.assertEqual(snapshot(self.db)["items"],saved)
+            self.api.set_focus(7,True)
+            self.assertEqual(self.api.get_view()["focus_ids"],[7])
+
+    def test_focus_restore_json_v3(self):
+        from backend.restore import validate, replace_snapshot
+        i = self.api.add_item(2,"准备演示")
+        self.api.set_focus(i,True)
+        self.api.act(i,"complete")
+        data = json.loads(json.dumps(snapshot(self.db)))
+        self.assertEqual(data["schema_version"],3)
+        self.api.set_focus(i,False)
+        replace_snapshot(self.db,validate(data))
+        self.assertEqual(snapshot(self.db)["items"],data["items"])
+        self.assertEqual(self.api.get_view(today=True)["completed"],1)
+
+    def test_focus_unexpected_metadata(self):
+        i = self.api.add_item(1, "旧数据")
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET extra_meta='[1,2,3]' WHERE id=?", (i,))
+        with self.assertRaisesRegex(ValueError, "保留原数据"):
+            self.api.set_focus(i, True)
+        self.assertEqual(snapshot(self.db)["items"][0]["extra_meta"], "[1,2,3]")
+        for n in range(4):
+            item_id = self.api.add_item(1, "外部快照")
+            data = {"focus_date": date.today().isoformat(), "focus_order": n+1}
+            with self.db.connect(write=True) as db:
+                db.execute("UPDATE items SET extra_meta=? WHERE id=?", (json.dumps(data),item_id))
+        self.assertEqual(len(self.api.get_view(today=True)["groups"]["focus"]), 3)
+        self.assertEqual(len(snapshot(self.db)["items"]), 5)
+
+    def test_focus_limit_concurrent(self):
+        from concurrent.futures import ThreadPoolExecutor
+        ids = [self.api.add_item(1,"任务") for _ in range(6)]
+        def pick(i):
+            try:
+                self.api.set_focus(i,True)
+                return True
+            except ValueError as exc:
+                self.assertIn("选满",str(exc))
+                return False
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            self.assertEqual(sum(pool.map(pick,ids)),3)
+        self.assertEqual(self.api.get_view(today=True)["count"],3)
+
+
 if __name__ == "__main__":
     unittest.main()

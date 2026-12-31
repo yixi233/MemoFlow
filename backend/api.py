@@ -4,6 +4,7 @@ from collections import OrderedDict
 from secrets import token_hex
 from threading import Event, Lock
 
+from . import focus
 from .db import utc_now
 from .rhythm import valid_due, completion_stats
 from .exports import export_data
@@ -105,7 +106,16 @@ class MemoAPI:
     def close_window(self):
         self._window.destroy()
 
-    def get_view(self, category_id=None, done=False):
+    def set_focus(self, item_id, enabled):
+        with self._db.connect(write=True) as db:
+            focus.change(db, item_id, enabled)
+
+    def focus_candidates(self):
+        with self._db.connect() as db:
+            db.execute("BEGIN")
+            return focus.candidates(db)
+
+    def get_view(self, category_id=None, done=False, today=False):
         self._connected.set()
         # 计数与列表共用一个读事务，避免界面读到两次提交的混合状态。
         with self._db.connect() as db:
@@ -116,6 +126,12 @@ class MemoAPI:
                 FROM categories c ORDER BY c.sort_order,c.id""")]
             if category_id not in {c["id"] for c in categories}:
                 category_id = categories[0]["id"]
+            day = focus.local_day()
+            slots = focus.selected(db, day.isoformat())
+            view = {"categories": categories, "category": category_id,
+                    "day": day.isoformat(), "focus_ids": list(slots)}
+            if today and not done:
+                return {**view, **focus.aggregate(db, day, slots)}
             sql = "SELECT * FROM items WHERE deleted_at IS NULL AND "
             if done:
                 rows = db.execute(sql + "status='done' ORDER BY completed_at DESC,id DESC")
@@ -123,7 +139,7 @@ class MemoAPI:
                 rows = db.execute(sql + """status='active' AND category_id=?
                     ORDER BY is_pinned DESC,sort_order,id DESC""", (category_id,))
             items = [dict(row) for row in rows]
-        view = {"categories": categories, "items": items, "category": category_id}
+        view["items"] = items
         if done:
             view["stats"] = completion_stats(items)
         return view
@@ -294,6 +310,8 @@ class MemoAPI:
                 row = db.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
                 if not row or any(row[k] != v for k, v in after.items() if k != "updated_at"):
                     raise ValueError("卡片状态已变化")
+                if "deleted_at" in after:
+                    focus.before_restore(db, item_id)
                 delta = before.copy()
                 if row["updated_at"] != after["updated_at"]:
                     delta.pop("updated_at")
@@ -338,6 +356,7 @@ class MemoAPI:
     def restore_trash(self, item_id):
         with self._history_lock:
             with self._db.connect(write=True) as db:
+                focus.before_restore(db, item_id)
                 _check_change(db.execute("""UPDATE items SET deleted_at=NULL,
                     category_id=COALESCE((SELECT id FROM categories WHERE id=items.category_id),
                                          (SELECT id FROM categories WHERE system_key='later'))

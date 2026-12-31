@@ -9,6 +9,30 @@
   const clone = id => $(id).content.firstElementChild.cloneNode(true);
   const drafts = new Map();
   let api, categories = [], current, history = false, busy = false;
+  let today = false, showTomorrow = false, dayKey, selected = new Set();
+  const dayPanel = bindToday({
+    choose: id => toggleFocus(id,true),
+    remove: id => toggleFocus(id,false),
+    tomorrow: () => change(async () => {
+      showTomorrow = !showTomorrow;
+      await render();
+      $('.tomorrow button',list)?.focus({preventScroll:true});
+    })
+  });
+  function toggleFocus(id,enabled) {
+    change(async () => {
+      await api.set_focus(id,enabled);
+      await render();
+      if (!today || !enabled) message(enabled ? '已加入今日专注' : '已移出今日专注');
+      if (today && enabled) feed.scrollTop = 0;
+    });
+  }
+  function pickFocus(n) {
+    change(async () => {
+      gestures.reset();
+      dayPanel.open(await api.focus_candidates(),n);
+    });
+  }
   let toastTimer, saveTimer, pending = Promise.resolve();
 
   function message(text) {
@@ -146,10 +170,11 @@
     card.dataset.updated = Date.parse(stamp);
     card.dataset.due = value || '';
     updateDate(card);
+    if (today) await render();
   },card));
 
   const ordering = bindOrder({
-    list, feed, locked:()=>busy || history || !!popup || library.active(),
+    list, feed, locked:()=>busy || today || history || !!popup || library.active(),
     save:(ids,focus) => change(async () => {
       try {
         await api.reorder_items(current,ids);
@@ -231,7 +256,7 @@
     const time = $('time', card);
     time.textContent = formatTime(time.dateTime);
     const days = (Date.now() - Number(card.dataset.updated)) / 86400000;
-    const stale = !history && categoryFor(current)?.system_key !== 'later' && days > 7;
+    const stale = !history && categoryFor(Number(card.dataset.category))?.system_key !== 'later' && days > 7;
     card.classList.toggle('is-stale', stale);
     $('.stale', card).hidden = !stale;
     if (stale) $('.stale', card).textContent = '已搁置 ' + Math.floor(days) + ' 天';
@@ -254,6 +279,21 @@
   function makeCard(item) {
     const card = clone('#item-template');
     card.dataset.id = item.id;
+    card.dataset.category = item.category_id;
+    const focused = selected.has(item.id);
+    const focus = $('.focus-action',card);
+    focus.textContent = focused ? '移出专注' : '加入专注';
+    focus.title = focused ? '移出今日专注' : '加入今日专注';
+    focus.setAttribute('aria-label',focus.title);
+    focus.setAttribute('aria-pressed',String(focused));
+    card.classList.toggle('has-focus',focused);
+    if (today) {
+      const origin = $('.origin',card);
+      const source = categoryFor(item.category_id);
+      origin.hidden = false;
+      origin.textContent = origin.title = source.name;
+      origin.dataset.theme = source.theme;
+    }
     card.dataset.due = item.due_date || '';
     $('.due-button',card).innerHTML = Icons.draw('calendar') + '截止日';
     card.dataset.updated = Date.parse(item.updated_at);
@@ -283,9 +323,17 @@
     return card;
   }
 
-  async function render(category = current, done = history, reset = false) {
-    const view = await api.get_view(category ?? null, done);
-    const rows = view.items;
+  async function render(category = current, done = history, reset = false, asToday = today && !done) {
+    const view = await api.get_view(category ?? null, done, asToday);
+    if (asToday !== today || dayKey !== view.day) showTomorrow = false;
+    today = asToday;
+    dayKey = view.day;
+    selected = new Set(view.focus_ids);
+    app.classList.toggle('today',today);
+    $('#day-intro').hidden = !today;
+    $('#memo-tab').setAttribute('aria-pressed',String(!today && !done));
+    $('#today-tab').setAttribute('aria-pressed',String(today));
+    const rows = view.items || [];
     categories = view.categories;
     category = view.category;
     const expanded = new Set([...list.querySelectorAll('details[open]')].map(el => el.closest('li').dataset.id));
@@ -294,23 +342,26 @@
     current = category;
     history = done;
     app.dataset.view = done ? 'done' : 'active';
-    $('#view-title').textContent = done ? '已完成' : '我的备忘';
+    $('#view-title').textContent = done ? '已完成' : today ? '今天' : '我的备忘';
     $('#history-toggle').setAttribute('aria-pressed', String(done));
     $('#history-toggle span').textContent = done ? '返回' : '已完成';
     $('#history-toggle use').setAttribute('href', done ? '#undo-icon' : '#history');
     $('#archive-caption').hidden = !done;
     if (done) rhythm.overview(view.stats);
     $('#gesture-hint').hidden = done || !rows.length || !!stack.length;
-    $('#empty').hidden = !!rows.length;
+    $('#empty').hidden = today || !!rows.length;
     $('#empty h2').textContent = done ? '还没有完成记录' : '这里还是空的';
     $('#empty p').textContent = done ? '右滑完成的备忘会收在这里。' : '想到什么，就在上面记一笔。';
     renderCategories();
     gestures.reset();
-    list.replaceChildren(...rows.map(row => {
+    const build = row => {
       const card = makeCard(row);
       $('details', card).open = expanded.has(String(row.id));
       return card;
-    }));
+    };
+    const children = today ? dayPanel.layout(view,build,showTomorrow,pickFocus) : rows.map(build);
+    list.replaceChildren(...children);
+    list.setAttribute('aria-label', today ? '今天的备忘' : done ? '已完成' : '备忘列表');
     feed.scrollTop = reset ? 0 : scroll;
   }
 
@@ -465,8 +516,14 @@
     refreshChoices();
     nameField.focus();
   };
+  $('#memo-tab').onclick = () => {
+    if (today || history) change(()=>render(current,false,true,false));
+  };
+  $('#today-tab').onclick = () => {
+    if (!today && current) change(()=>render(current,false,true,true));
+  };
   $('#history-toggle').onclick = () => {
-    if (current) change(() => render(current, !history, true));
+    if (current) change(() => render(current, !history, true, false));
   };
   let editingCategory = null;
   function categoryForm(cat = null) {
@@ -569,7 +626,7 @@
   function displayUndo() {
     clearInterval(ticker);
     bar.hidden = !stack.length;
-    $('#gesture-hint').hidden = !!stack.length || history || !list.children.length;
+    $('#gesture-hint').hidden = !!stack.length || history || today || !list.children.length;
     if (!stack.length) return;
     const top = stack.at(-1);
     bar.classList.toggle('celebrate',top.label === actionLabels.complete);
@@ -595,7 +652,7 @@
       const result = await api.undo(step.token);
       stack.pop();
       displayUndo();
-      await render(result.category,step.done,true);
+      await render(step.today ? step.category : result.category,step.done,true,step.today);
       const card = $('[data-id="' + result.id + '"]',list);
       if (card) {
         $('details',card).open = step.expanded;
@@ -610,11 +667,12 @@
   const actionLabels = {complete:'已完成', delete:'已删除', restore:'已恢复'};
   function perform(card, action, target = null) {
     if (busy || !card.isConnected) return;
+    if (action === 'focus' && !history) return toggleFocus(Number(card.dataset.id),!selected.has(Number(card.dataset.id)));
     if (action === 'due' && !history) return rhythm.open(card);
     if (action === 'more') return gestures.toggle(card);
     if (action === 'move' && !target) {
       gestures.reset();
-      showMoveTargets(moveDialog, card, categories, current, cat => perform(card, 'move', cat));
+      showMoveTargets(moveDialog, card, categories, Number(card.dataset.category), cat => perform(card, 'move', cat));
       return;
     }
     if (action === 'icon') {
@@ -625,7 +683,7 @@
     }
     const id = Number(card.dataset.id);
     const label = target ? "已移至「" + target.name + "」" : actionLabels[action];
-    const step = {id,label,done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
+    const step = {id,label,today,category:current,done:history,scroll:feed.scrollTop,expanded:$('details',card).open};
     change(async () => {
       try {
         let motion = Promise.resolve();
@@ -646,7 +704,10 @@
           if (stack.length > 64) stack.shift();
           displayUndo();
         }
+        const focused = action === 'complete' && selected.has(id);
         await render(current,history,action==='pin');
+        if (focused && !today) message('今日专注又完成了一件');
+        if (today && focused) feed.scrollTop = 0;
       } finally {
         if (card.isConnected) {
           card.classList.remove('is-leaving');
@@ -667,7 +728,7 @@
       displayUndo();
     },
     async locate(row) {
-      await render(row.category_id, row.status === 'done', true);
+      await render(row.category_id, row.status === 'done', true, false);
       const card = $('[data-id="' + row.id + '"]',list);
       if (!card) return message('备忘已变化，请重新搜索');
       if (row.note_hit) $('details',card).open = true;
@@ -685,7 +746,7 @@
       dismissed = false;
       input.value = '';
       refreshPick();
-      await render(null,false,true);
+      await render(null,false,true,false);
       input.focus();
     }
   });
@@ -700,6 +761,7 @@
       if (action === 'quit' && confirmBox.open) {
         confirmBox.dispatchEvent(new Event('cancel', {cancelable:true}));
       }
+      if (quick && dayPanel.picker.open) dayPanel.picker.close();
       if (quick && $('dialog[open]')) return;
       if (document.activeElement?.matches('.title-input,.editor')) document.activeElement.blur();
       closePanel();
@@ -709,7 +771,7 @@
         if (quick) {
           if (library.active()) library.leave();
           const target = action === 'idea' ? categories.find(c=>c.system_key === 'idea')?.id : current;
-          if (history || target !== current) await render(target,false,true);
+          if (history || today || target !== current) await render(target,false,true,false);
           input.focus({preventScroll:true});
           return;
         }
@@ -734,7 +796,7 @@
       if (popup) { const button = opener; closePanel(); button.focus(); return; }
       if (gestures.close()) return;
       if (e.target.matches('.editor')) e.target.blur();
-      else if (history) change(()=>render(current,false,true));
+      else if (history || today) change(()=>render(current,false,true,false));
       else if (!busy && !e.repeat && !input.value && !chosen && desktop.canHide() &&
                !list.querySelector('details[open]')) window.memoDesktop('hide');
     }
@@ -745,8 +807,7 @@
     }
     if (e.ctrlKey && e.key.toLowerCase()==='n' && !history) {
       e.preventDefault();
-      closePanel();
-      input.focus();
+      window.memoDesktop('quick');
     }
   });
 
@@ -783,9 +844,21 @@
 
   // 跨日或超过七天时只刷新时间标签，不重建输入框。
   function refreshDates() {
-    for (const card of list.children) updateDate(card);
+    if (!api || !dayKey) return;
+    const now = dayPanel.clock();
+    if (dayKey !== now && !busy && !popup && !ordering.active() &&
+        !$('dialog[open],.is-dragging,.is-revealed,.editor:focus,.title-input:focus')) {
+      change(()=>render(current,history,today));
+      return;
+    }
+    for (const card of list.querySelectorAll('.card')) updateDate(card);
     if (history && !busy) api.completion_stats().then(rhythm.overview).catch(report);
   }
+  function afterEditing() {
+    if (dayKey && dayPanel.clock() !== dayKey) setTimeout(refreshDates,100);
+  }
+  list.addEventListener('focusout',afterEditing);
+  document.addEventListener('close',afterEditing,true);
   setInterval(refreshDates, 60000);
   window.addEventListener('focus', refreshDates);
   window.addEventListener('pywebviewready', start);

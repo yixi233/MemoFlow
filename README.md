@@ -28,7 +28,7 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 在「闪念」中输入 `#正事 明天修改代码`。左侧会推荐代码图标，输入框下方会显示「分类：正事」和「明天截止 · 月日」。按回车或点右侧按钮后，标题「修改代码」出现在「正事」普通区首位。当前页面仍在「闪念」，「正事」的角标加一，底部短暂显示去向。切到「今天」，展开「明天」即可找到它。
 
-[录入预览](docs/previews/v0.7.1/01-natural-preview.png) · [手动切至目标分类后的结果](docs/previews/v0.7.1/02-natural-result.png)
+![录入预览](docs/previews/v0.7.1/01-natural-preview.png) ![手动切至目标分类后的结果](docs/previews/v0.7.1/02-natural-result.png)
 
 | 输入 | 保存的标题 | 归属 | 截止日 | 推荐图标 |
 | --- | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 沿用 SQLite user_version 3，支持 v1、v2、v3 备份。桌面与主题偏好继续使用原有文件。
 
-[今天视图](docs/previews/v0.7.0/01-today-view.png) · [专注挑选](docs/previews/v0.7.0/02-focus-picker.png) · [全部完成](docs/previews/v0.7.0/03-focus-complete.png)
+![今天视图](docs/previews/v0.7.0/01-today-view.png) ![专注挑选](docs/previews/v0.7.0/02-focus-picker.png) ![全部完成](docs/previews/v0.7.0/03-focus-complete.png)
 
 
 ## 桌面与快捷键

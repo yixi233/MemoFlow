@@ -746,5 +746,267 @@ with sync_playwright() as p:
     assert not errors, errors
     print("PASS 320x420 light/dark guide, input, menu and shortcut scrolling")
 
+    # 0.8.0 清单使用隔离库，主视图和今天共享实际 SQLite 数据。
+    from backend.exports import snapshot
+    step_db = Database(Path(tmp.name)/"steps.db")
+    api = MemoAPI(step_db)
+    state.update(DEFAULTS, registered=DEFAULTS["hotkey"], autostart=False, error="")
+    preview = os.environ.get("MEMOFLOW_STEPS_SHOTS")
+    api.add_item(1,"周末去公园拍照","photo")
+    api.add_item(1,"整理本周读书笔记","book")
+    parent = api.add_item(1,"准备博士面试","case",date.today().isoformat())
+    api.save_note(parent,"演讲控制在 15 分钟内，给提问留出时间。")
+    page.set_viewport_size({"width":420,"height":738})
+    load_memo()
+    card = '.card[data-id="' + str(parent) + '"]'
+    def part(selector):
+        return loc(card + " " + selector).first
+
+    def step_data():
+        return next(r for r in api.get_view()["items"] if r["id"] == parent)["steps"]
+
+    def fraction(value):
+        page.wait_for_function("""([card,value])=>{
+            const root=document.querySelector(card), progress=root.querySelector('progress');
+            return root.querySelector('.step-badge b').textContent===value &&
+              progress && progress.value+'/'+progress.max===value;
+        }""",arg=[card,value])
+
+    def tick(index):
+        loc(card+" .step-check").nth(index).click()
+        wait(120)
+
+    assert not part(".step-badge").is_visible() and not loc(".checklist").count()
+    click(card+" summary")
+    assert not part(".checklist").is_visible()
+    click(card+" .steps-open")
+    new_step = part(".step-new")
+    assert new_step.evaluate("(el)=>document.activeElement===el") and guards[-1][1]
+    assert part(".step-progress").is_hidden()
+    texts = ["整理研究经历与项目亮点","精简演示文稿","准备常见问题的回答","计时演练一遍"]
+    new_step.fill(texts[0])
+    new_step.dispatch_event("compositionstart")
+    key("Enter")
+    new_step.dispatch_event("compositionend")
+    assert not step_data()
+    for text in texts[:3]:
+        new_step.fill(text)
+        key("Enter")
+    fraction("0/3")
+    assert new_step.evaluate("(el)=>document.activeElement===el")
+    tick(0)
+    tick(1)
+    fraction("2/3")
+    new_step.fill(texts[-1])
+    key("Enter")
+    tick(2)
+    fraction("3/4")
+    assert [s["text"] for s in step_data()] == texts
+    ev("document.activeElement.blur();document.querySelector('#feed').scrollTop=0")
+    demo("01-checklist-expanded")
+    click(card+" .collapse")
+    assert part(".step-badge").is_visible() and part(".step-badge").inner_text()=="3/4"
+    demo("02-checklist-collapsed")
+    click(card+" summary")
+    tick(3)
+    fraction("4/4")
+    assert part(".step-prompt").is_visible() and not loc("dialog[open]").count()
+    ev("document.activeElement.blur();document.querySelector('#feed').scrollTop=0")
+    demo("03-checklist-complete-prompt")
+    click(card+" .step-stay")
+    assert part(".step-prompt").is_hidden()
+    tick(3)
+    tick(3)
+    assert part(".step-prompt").is_visible()
+    tick(3)
+    assert part(".step-prompt").is_hidden()
+    print("PASS checklist opt-in, add/IME, 0/3 to 2/3, badge, progress, prompt dismissal and uncheck")
+
+    def editor(n=0):
+        return loc(card+" .step-text").nth(n)
+
+    editor().fill("取消这次改写")
+    wait(90)
+    assert guards[-1][1]
+    key("Escape")
+    assert editor().input_value() == texts[0] and part(".checklist").is_visible()
+    editor().fill("   ")
+    key("Enter")
+    wait(100)
+    assert editor().input_value()==texts[0] and "不能为空" in loc("#toast").inner_text()
+    editor().fill("准备中文自我介绍")
+    editor().dispatch_event("compositionstart")
+    key("Enter")
+    assert step_data()[0]["text"] == texts[0] and editor().evaluate("el=>el===document.activeElement")
+    assert editor().input_value()=="准备中文自我介绍"
+    editor().dispatch_event("compositionend")
+    editor().fill("修改项目介绍")
+    key("Enter")
+    wait(130)
+    assert step_data()[0]["text"] == "修改项目介绍"
+    editor().fill("收起时保存")
+    part(".meta").click()
+    wait(200)
+    assert part(".checklist").is_hidden() and step_data()[0]["text"] == "收起时保存"
+    click(card+" summary")
+    for action in ("close","hide","quit"):
+        editor().fill("退出前保存 "+action)
+        if action=="close":
+            click("#window-close")
+        else:
+            ev("window.memoDesktop('"+action+"')")
+        wait(180)
+        assert actions[-1][0]==action and actions[-1][1]["steps"][0]["text"]=="退出前保存 "+action
+    new_step.fill("临时文字")
+    action_count = len(actions)
+    key("Escape")
+    key("Escape")
+    assert not new_step.input_value() and len(actions)==action_count and part(".checklist").is_visible()
+    print("PASS step editing, Escape, IME, blanks, collapse and close/hide/quit commit")
+
+    handles=loc(card+" .step-grip")
+    def drag_step(cancel=None):
+        start=handles.nth(0).bounding_box()
+        end=handles.nth(2).bounding_box()
+        mouse.move(start["x"]+9,start["y"]+12)
+        mouse.down()
+        mouse.move(end["x"]+9,end["y"]+20,steps=9)
+        wait(120)
+        assert guards[-1][1] and part(".step-dragging").is_visible()
+        assert not loc(".reordering,.is-revealed,.is-dragging").count()
+        if cancel=="Escape":
+            key("Escape")
+        elif cancel=="blur":
+            ev("window.dispatchEvent(new Event('blur'))")
+        mouse.up()
+        wait(180)
+        assert not loc(".step-dragging").count() and part(".checklist").is_visible()
+    before=step_data()
+    drag_step("Escape")
+    drag_step("blur")
+    assert step_data()==before
+    drag_step()
+    assert [s["id"] for s in step_data()]==[before[n]["id"] for n in (1,2,0,3)]
+    handles.nth(2).focus()
+    key("Alt+ArrowUp")
+    wait(150)
+    assert step_data()[1]==before[0]
+    key("Alt+ArrowDown")
+    wait(150)
+    assert step_data()[2]==before[0]
+    assert not guards[-1][1]
+    print("PASS pointer and keyboard step order, guard, Escape and focus loss without parent gestures")
+
+    click(card+" .focus-action")
+    click(card+" .collapse")
+    click("#today-tab")
+    assert part(".step-badge").inner_text()=="3/4"
+    click(card+" summary")
+    tick(3)
+    assert part(".step-prompt").is_visible()
+    new_step.fill("补充一步")
+    key("Enter")
+    fraction("4/5")
+    assert part(".step-prompt").is_hidden()
+    tick(4)
+    fraction("5/5")
+    click(card+" .step-complete")
+    wait(360)
+    assert "1/1" in loc(".focus-progress").inner_text() and loc("#undo-bar").is_visible()
+    assert api.get_view()["categories"][0]["count"]==2
+    click("#undo")
+    wait(160)
+    assert "0/1" in loc(".focus-progress").inner_text() and part(".checklist").is_visible()
+    assert api.get_view()["categories"][0]["count"]==3
+    fraction("5/5")
+    assert part(".step-prompt").is_hidden()
+    tick(4)
+    tick(4)
+    click(card+" .step-complete")
+    wait(380)
+    click("#history-toggle")
+    click(card+" summary")
+    fraction("5/5")
+    assert loc(card+" .step-check:disabled").count()==5
+    assert loc(card+" .step-text[readonly]").count()==5
+    assert not loc(card+" :is(.step-new,.step-grip,.step-delete,.steps-open,.step-prompt)").count()
+    click(card+" .restore")
+    wait(220)
+    click("#memo-tab")
+    if not part(".checklist").is_visible():
+        click(card+" summary")
+    assert not part(".step-check").is_disabled()
+    print("PASS Today badge, focus completion, inline confirm, undo, archive read-only and restore")
+
+    click(card+" .collapse")
+    click(card+" .more")
+    click(card+' [data-action="delete"]')
+    wait(300)
+    click("#data-menu")
+    click("#trash-open")
+    click(".trash-note summary")
+    assert loc(".trash-step").count()==5 and loc(".trash-step").first.is_visible()
+    click(".recover")
+    wait(220)
+    if loc("#app.browsing").count():
+        key("Escape")
+        wait(150)
+    assert len(step_data())==5
+    print("PASS trash preview, recovery and preserved step order")
+
+    def step_width():
+        overflow = ev("""() => [...document.querySelectorAll(
+            'html,#feed,#items,.face,.edit-tools,.step-badge,.checklist,.step-row,.step-add,.step-prompt,.step-text,.meta'
+          )].filter(el=>el.clientWidth && (el.scrollWidth>el.clientWidth+1 ||
+            el.getBoundingClientRect().right>innerWidth+1 || el.getBoundingClientRect().left < -1))
+          .map(el=>[el.className,el.clientWidth,el.scrollWidth])""")
+        assert not overflow,overflow
+    for theme in ("light","dark"):
+        page.set_viewport_size({"width":320,"height":420})
+        load_memo(theme)
+        step_width()
+        click(card+" summary")
+        step_width()
+        tick(0)
+        tick(0)
+        assert part(".step-prompt").is_visible()
+        step_width()
+        click(card+" .step-stay")
+        click(card+" .collapse")
+        click("#today-tab")
+        step_width()
+        click(card+" summary")
+        step_width()
+    print("PASS checklist 320x420 light and dark, category/Today, expanded/collapsed and prompt")
+    for remaining in reversed(range(5)):
+        row=part(".step-row")
+        row.hover()
+        click(card+" .step-delete")
+        assert len(step_data()) == remaining
+        if remaining==1:
+            assert part(".step-grip").is_hidden()
+    assert part(".checklist").is_hidden() and part(".step-badge").is_hidden()
+    click(card+" .collapse")
+    assert part(".step-badge").is_hidden()
+    assert not errors, errors
+    print("PASS delete through last step and return to ordinary card")
+
+    for n in range(49):
+        api.add_step(parent, "长步骤"*18 if not n else "步骤 "+str(n))
+    load_memo("dark")
+    click(card+" summary")
+    fraction("0/49")
+    step_width()
+    new_step.fill("第 50 步")
+    key("Enter")
+    new_step.fill("第 51 步")
+    key("Enter")
+    fraction("0/50")
+    assert "50" in loc("#toast").inner_text() and new_step.input_value()=="第 51 步"
+    assert len(step_data())==50
+    step_width()
+    assert not errors,errors
+    print("PASS 50-step cap, preserved overflow input and long text at 320px")
+
     b.close()
 tmp.cleanup()

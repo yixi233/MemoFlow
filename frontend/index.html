@@ -22,6 +22,8 @@
   <script defer src="natural.js"></script>
   <link rel="stylesheet" href="guide.css">
   <script defer src="guide.js"></script>
+  <link rel="stylesheet" href="steps.css">
+  <script defer src="steps.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -243,6 +245,7 @@
                   <span class="pinned" hidden><svg><use href="#pin"/></svg>置顶</span>
                   <span class="origin" hidden></span>
                   <span class="due-badge" hidden></span>
+                  <span class="step-badge" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 6 2 2 4-5m3 3h10M2 16l2 2 4-5m3 3h10"/></svg><b></b></span>
                   <time></time>
                   <span class="has-note" hidden><svg><use href="#note"/></svg><span></span></span>
                   <span class="stale" hidden></span>
@@ -252,6 +255,7 @@
             <div class="edit-tools">
               <button class="change-icon" data-action="icon">设置场景图标</button>
               <button class="due-button" data-action="due" aria-haspopup="dialog">截止日</button>
+              <button class="steps-open" title="添加步骤">步骤</button>
               <button class="focus-action" data-action="focus" aria-pressed="false"></button>
               <button class="collapse" aria-label="收起详情">收起<svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
             </div>
@@ -263,6 +267,38 @@
         <button class="restore" data-action="restore" hidden><svg><use href="#undo-icon"/></svg>恢复</button>
       </div>
     </li>
+  </template>
+
+  <template id="checklist-template">
+    <section class="checklist" aria-label="子任务清单">
+      <div class="step-progress" hidden>
+        <span>步骤</span>
+        <progress aria-label="步骤进度"></progress>
+        <b aria-live="polite"></b>
+      </div>
+      <div class="step-list" role="list"></div>
+      <label class="step-add"><span aria-hidden="true">＋</span>
+        <input class="step-new" aria-label="添加步骤" placeholder="添加步骤" enterkeyhint="done" autocomplete="off">
+      </label>
+      <div class="step-prompt" hidden>
+        <span role="status">步骤已全部完成，要完成这条备忘吗？</span>
+        <button class="step-complete">标记完成</button>
+        <button class="step-stay">先留着</button>
+      </div>
+    </section>
+  </template>
+  <template id="step-template">
+    <div class="step-row" role="listitem">
+      <label class="step-box">
+        <input type="checkbox" class="step-check">
+        <svg aria-hidden="true"><use href="#check"/></svg>
+      </label>
+      <textarea class="step-text" rows="1" spellcheck="false" aria-label="编辑步骤" enterkeyhint="done"></textarea>
+      <button class="step-delete" title="删除步骤" aria-label="删除步骤"><svg><use href="#close"/></svg></button>
+      <button class="step-grip" aria-label="调整步骤顺序" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="拖动步骤 · Alt + ↑ / ↓">
+        <svg viewBox="0 0 12 20" aria-hidden="true"><path d="M3 4h.01M9 4h.01M3 10h.01M9 10h.01M3 16h.01M9 16h.01"/></svg>
+      </button>
+    </div>
   </template>
 
   <div id="resize-corner" title="拖动调整窗口大小" hidden></div>
@@ -296,7 +332,7 @@
       <section class="guide-card" data-theme="blue">
         <i aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 8h17m-4-4 4 4-4 4m5 4H4m4-4-4 4 4 4"/></svg></i>
         <div><h3>滑动卡片，按住排序</h3>
-          <p>右滑完成，左滑置顶、移动或删除。点正文或留白编辑。按住 0.2 秒或拖六点手柄，同组排序。</p></div>
+          <p>右滑完成，左滑置顶、移动或删除。点正文或留白展开编辑，点「步骤」拆分子任务。按住 0.2 秒或拖六点手柄，同组排序。</p></div>
       </section>
       <section class="guide-card" data-theme="amber">
         <i data-guide-icon="calendar" aria-hidden="true"></i>

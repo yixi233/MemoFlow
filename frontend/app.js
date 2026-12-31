@@ -65,8 +65,15 @@
   const flushTitles = bindTitles(list, (id, title) => api.save_title(id, title),
     () => enqueue(flush), message, updateDate);
 
+  const checklist = bindSteps({
+    list, feed, api:()=>api, enqueue, flush, updateDate, message,
+    complete:card=>perform(card,'complete'), locked:()=>busy || !!popup || ordering.active(),
+    guard:()=>desktop.guard()
+  });
+
   async function flush() {
     await flushTitles();
+    await checklist.flushEdits();
     clearTimeout(saveTimer);
     while (drafts.size) {
       const [id, note] = drafts.entries().next().value;
@@ -198,7 +205,7 @@
         }
       });
     },
-    save:()=>{ if (drafts.size) enqueue(flush); }
+    save:()=>{ if (drafts.size || checklist.pending()) enqueue(flush); }
   });
   const themes = {iris:'鸢尾紫', blue:'晴空蓝', mint:'松石绿', rose:'玫瑰红', amber:'琥珀色', slate:'雾灰色'};
   const categoryFor = id => categories.find(c => c.id === id);
@@ -319,6 +326,7 @@
       $('.pinned', card).hidden = !item.is_pinned;
       $('[data-action="pin"] span', card).textContent = item.is_pinned ? '取消置顶' : '置顶';
     }
+    checklist.attach(card,item,history);
     updateDate(card);
     return card;
   }
@@ -758,6 +766,7 @@
       displayUndo();
       list.replaceChildren();
       drafts.clear();
+      checklist.reset();
       chosen = '';
       dismissed = false;
       previousDraft = null;
@@ -786,7 +795,7 @@
 
   const desktop = bindDesktop({
     api:()=>api, closePanel, message, report,
-    blocked:()=>busy || !!popup || ordering.active() || !!drafts.size,
+    blocked:()=>busy || !!popup || ordering.active() || !!drafts.size || checklist.pending(),
     command(action) {
       if (!api) return;
       const quick = action === 'quick' || action === 'idea';
@@ -796,7 +805,8 @@
       }
       if (quick && dayPanel.picker.open) dayPanel.picker.close();
       if (quick && $('dialog[open]')) return;
-      if (document.activeElement?.matches('.title-input,.editor')) document.activeElement.blur();
+      checklist.cancelDrag();
+      if (document.activeElement?.matches('.title-input,.editor,.step-text,.step-new')) document.activeElement.blur();
       closePanel();
       gestures.reset();
       enqueue(async () => {
@@ -898,7 +908,7 @@
     const now = dayPanel.clock();
     if (now !== dayKey) natural.refresh();
     if (dayKey !== now && !busy && !popup && !ordering.active() &&
-        !$('dialog[open],.is-dragging,.is-revealed,.editor:focus,.title-input:focus')) {
+        !$('dialog[open],.is-dragging,.is-revealed,.editor:focus,.title-input:focus,.checklist:focus-within,.step-dragging')) {
       change(()=>render(current,history,today));
       return;
     }

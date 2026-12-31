@@ -1,0 +1,112 @@
+/* 进度只占据有步骤的卡片。侧边图标下方的留白用于清单和备注。 */
+.steps-open {
+  font-size:12px; color:var(--accent); background:var(--field); padding:3px 6px;
+}
+details[open] .step-badge { display:none; }
+.step-badge, .step-progress {
+  font-variant-numeric:tabular-nums;
+  display:flex; align-items:center;
+  color:var(--accent);
+}
+.step-badge {
+  padding:1px 6px; border-radius:6px; gap:4px; white-space:nowrap;
+  background:color-mix(in srgb,currentColor 9%,transparent);
+}
+.step-badge svg { width:13px; height:13px; stroke-width:2.2; }
+.step-badge b, .step-progress b { font-weight:600; }
+.step-badge.all-done,.checklist.all-done .step-progress { color:var(--success); }
+.face { --step-indent:0px; }
+.face:has(.scene:not([hidden])) { --step-indent:38px; }
+details[open]:has(.checklist:not([hidden])) :is(.checklist,.editor) {
+  margin-inline:calc(-1 * var(--step-indent)) -52px;
+  width:calc(100% + var(--step-indent) + 52px);
+}
+details[open] .edit-tools { margin-right:-52px; }
+details[open]:has(.checklist:not([hidden])) .edit-tools {
+  margin-left:calc(-1 * var(--step-indent));
+}
+.checklist {
+  cursor:default; padding:1px 0; margin-bottom:7px; font-size:13px;
+}
+.step-progress { gap:10px; font-size:12px; margin:4px 3px 5px; }
+.step-progress span { font-weight:600; }
+.step-progress progress {
+  flex:1; width:0; min-width:0; height:5px; border:0; appearance:none;
+  background:var(--tag); border-radius:5px; overflow:hidden; color:inherit;
+}
+.step-progress progress::-webkit-progress-bar { background:var(--tag); }
+.step-progress progress::-webkit-progress-value {
+  border-radius:5px; background:linear-gradient(90deg,color-mix(in srgb,currentColor 67%,var(--solid)),currentColor);
+}
+.step-list { position:relative; }
+.step-row,.step-add { display:flex; align-items:center; min-height:34px; border-radius:8px; gap:3px; }
+.step-row { position:relative; }
+.step-row:not(.step-floating)::after {
+  content:""; position:absolute; inset:auto 4px 0 4px; height:1px; pointer-events:none;
+  background:color-mix(in srgb,var(--line) 52%,transparent);
+}
+.step-row:hover,.step-row:focus-within,.step-add:focus-within { background:var(--field); }
+.step-box,.step-add span {
+  display:grid; place-items:center; position:relative; width:24px; height:30px;
+  flex:none; cursor:pointer; color:var(--accent);
+}
+.step-check {
+  appearance:none; width:16px; height:16px; border:1.5px solid var(--ring);
+  border-radius:5px; margin:0; cursor:pointer; background:var(--solid);
+}
+.step-check:focus-visible { outline-offset:2px; }
+.step-check:hover { border-color:var(--accent); }
+.step-check:checked { background:var(--brand); border-color:transparent; }
+.step-box svg { display:none; width:12px; height:12px; color:white; stroke-width:3;
+  pointer-events:none; position:absolute; }
+.step-check:checked + svg { display:block; }
+.all-done .step-check:checked { background:color-mix(in srgb,var(--success) 78%,#12684d); }
+.step-text,.step-new {
+  flex:1; width:0; min-width:0; padding:5px 1px; line-height:21px; font-size:13px;
+  border-radius:4px; outline:none; touch-action:auto;
+}
+.step-text { field-sizing:content; resize:none; overflow-wrap:anywhere; max-height:12em; }
+.step-row.done .step-text:not(:focus) { color:var(--muted); text-decoration:line-through; }
+.step-text[aria-invalid=true] { outline:1px solid var(--danger); }
+.step-delete,.step-grip { width:22px; height:28px; color:var(--muted); border-radius:6px; }
+.step-grip { touch-action:none; cursor:grab; color:var(--ring); }
+.step-grip svg { width:10px; height:16px; stroke-width:3; }
+.step-grip:hover,.step-grip:focus-visible { color:var(--accent); }
+.step-delete svg { width:14px; height:14px; }
+.step-delete:hover { color:var(--danger); }
+@media (hover:hover) {
+  .step-row:not(:hover,:focus-within) .step-delete { opacity:0; pointer-events:none; }
+}
+.step-add { margin-top:3px; color:var(--accent); cursor:text; }
+.step-add span { font-size:18px; }
+.step-new { color:var(--ink); }
+.step-new::placeholder { color:var(--accent); }
+.step-prompt {
+  display:flex; flex-wrap:wrap; align-items:center; gap:7px; color:var(--success);
+  border-radius:11px; padding:9px 10px; margin:3px 0 5px; font-size:12.5px;
+  background:color-mix(in srgb,var(--success) 9%,var(--solid));
+}
+.step-prompt span { flex-basis:100%; line-height:1.55; }
+.step-prompt button { padding:5px 10px; border-radius:8px; font-weight:550; }
+.step-complete { background:color-mix(in srgb,var(--success) 70%,#09523d); color:white; }
+:root[data-appearance=dark] .step-complete { color:#122a22; background:var(--success); }
+.step-stay:hover { background:var(--solid); }
+.step-dragging,.step-dragging * { user-select:none; cursor:grabbing; }
+.step-row.step-floating {
+  z-index:2; background:var(--solid); box-shadow:0 0 0 1px var(--accent),0 5px 16px #38236a26;
+}
+#feed:has(.step-dragging) { overflow-anchor:none; }
+.step-check:disabled { cursor:default; }
+.trash-step { overflow-wrap:anywhere; }
+@media(max-width:365px) {
+  .face:has(.scene:not([hidden])) { --step-indent:32px; }
+  .edit-tools { gap:3px; }
+  .edit-tools button { padding-inline:4px; }
+  .step-prompt button { padding:5px 8px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .step-prompt,.checklist { animation:step-enter 150ms ease-out; }
+  .step-dragging .step-row:not(.step-floating) { transition:transform 125ms ease-out; }
+  .step-progress progress::-webkit-progress-value { transition:width 190ms ease-out; }
+  @keyframes step-enter { from { opacity:0; translate:0 3px; } }
+}

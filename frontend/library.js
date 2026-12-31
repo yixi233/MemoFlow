@@ -159,6 +159,17 @@ function bindLibrary({api, change, busy, closePanel, resetGestures, confirm, mes
     stamp.dateTime = row.deleted_at;
     info.append(stamp);
     card.append(info,node('strong','result-title',row.content));
+    if (row.steps?.length) {
+      const detail = node('details','trash-note');
+      const count = row.steps.filter(step=>step.done).length;
+      detail.append(node('summary','', '查看步骤 · ' + count + '/' + row.steps.length));
+      for (const entry of row.steps) {
+        const line = node('p','trash-step', entry.text);
+        line.prepend(node('span','',entry.done ? '☑ ' : '☐ '));
+        detail.append(line);
+      }
+      card.append(detail);
+    }
     if (row.note.trim()) {
       const details = node('details','trash-note'), summary = node('summary','','查看备注');
       summary.prepend(symbol('note'));

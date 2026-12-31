@@ -4,7 +4,7 @@ from collections import OrderedDict
 from secrets import token_hex
 from threading import Event, Lock
 
-from . import focus
+from . import focus, steps
 from .db import utc_now
 from .rhythm import valid_due, completion_stats
 from .exports import export_data
@@ -106,6 +106,21 @@ class MemoAPI:
     def close_window(self):
         self._window.destroy()
 
+    def add_step(self, item_id, text):
+        return steps.change(self._db, item_id, "add", value=text)
+
+    def toggle_step(self, item_id, step_id):
+        return steps.change(self._db, item_id, "toggle", step_id)
+
+    def edit_step(self, item_id, step_id, text):
+        return steps.change(self._db, item_id, "edit", step_id, text)
+
+    def delete_step(self, item_id, step_id):
+        return steps.change(self._db, item_id, "delete", step_id)
+
+    def reorder_steps(self, item_id, ordered_ids):
+        return steps.change(self._db, item_id, "reorder", value=ordered_ids)
+
     def set_focus(self, item_id, enabled):
         with self._db.connect(write=True) as db:
             focus.change(db, item_id, enabled)
@@ -131,14 +146,18 @@ class MemoAPI:
             view = {"categories": categories, "category": category_id,
                     "day": day.isoformat(), "focus_ids": list(slots)}
             if today and not done:
-                return {**view, **focus.aggregate(db, day, slots)}
+                view.update(focus.aggregate(db, day, slots))
+                for group in view["groups"].values():
+                    for item in group:
+                        item["steps"] = steps.read(item["extra_meta"])
+                return view
             sql = "SELECT * FROM items WHERE deleted_at IS NULL AND "
             if done:
                 rows = db.execute(sql + "status='done' ORDER BY completed_at DESC,id DESC")
             else:
                 rows = db.execute(sql + """status='active' AND category_id=?
                     ORDER BY is_pinned DESC,sort_order,id DESC""", (category_id,))
-            items = [dict(row) for row in rows]
+            items = [steps.card(row) for row in rows]
         view["items"] = items
         if done:
             view["stats"] = completion_stats(items)
@@ -346,8 +365,8 @@ class MemoAPI:
 
     def list_trash(self):
         with self._db.connect() as db:
-            return [dict(row) for row in db.execute("""
-                SELECT i.id,i.category_id,i.content,i.note,i.status,i.deleted_at,
+            return [steps.card(row) for row in db.execute("""
+                SELECT i.id,i.category_id,i.content,i.note,i.status,i.deleted_at,i.extra_meta,
                        COALESCE(c.name,'以后再说') AS category,c.theme,c.icon AS category_icon
                 FROM items i LEFT JOIN categories c ON c.id=i.category_id
                 WHERE i.deleted_at IS NOT NULL ORDER BY i.deleted_at DESC,i.id DESC""")]

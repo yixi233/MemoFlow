@@ -1,6 +1,25 @@
-# MemoFlow v0.7.2
+# MemoFlow v0.8.0
 
 MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句话即可分类、设定截止日并推荐图标。每天可以从各个分类中选出三件专注事项。界面、图标和数据都在本机，无须联网或登录。运行需要 Microsoft Edge WebView2 Runtime，支持跟随系统、浅色与深色模式。
+
+## 卡片内清单
+
+展开一条未完成的备忘，点工具栏里的「步骤」。写下一步，按 Enter，再接着写下一步。每张卡最多 50 步，只有一级。尚未按 Enter 的新增文字仅是草稿。已保存的清单会在下次展开时自动显示。没有步骤时，卡片不显示进度或清单。
+
+[展开清单](docs/previews/v0.8.0/01-checklist-expanded.png) · [收起进度](docs/previews/v0.8.0/02-checklist-collapsed.png) · [全部勾完](docs/previews/v0.8.0/03-checklist-complete-prompt.png)
+
+| 想做的事 | 操作 |
+| --- | --- |
+| 追踪进度 | 点复选框。展开看进度条，收起看分数。分类与「今天」共用同一份步骤 |
+| 改写步骤 | 点文字直接编辑，回车或失焦保存。按 Esc 放弃改写。全空白会恢复原文 |
+| 调整顺序 | 有两步以上时拖动行末六点手柄，或聚焦手柄按 Alt + ↑ / ↓。拖动中按 Esc 或窗口失焦可取消 |
+| 删除一步 | 悬停或聚焦步骤行后点 ×。删完最后一步，清单和进度自动隐藏。删除单步不进入回收站 |
+| 完成整条 | 勾完最后一步后可选「标记完成」或「先留着」。未确认前主卡保持未完成。确认后可在底栏撤回 |
+| 找回清单 | 「已完成」和「最近删除」可只读查看，恢复待办后继续编辑 |
+
+主卡的备注仍是独立纯文本。导出 Markdown 时，步骤按当前顺序排在主卡和备注之间，每行缩进两格。JSON 备份保留步骤 ID、文案、勾选状态和顺序。
+
+清单存储在 `items.extra_meta.steps`。写入时只合并该键，保留 `focus_date`、`focus_order` 和其他扩展字段。单纯重排不更新卡片编辑时间。遇到非对象扩展值或结构异常的清单时，读取按空清单处理，写入会提示并保留原始数据。SQLite 仍为版本 3。
 
 ## 第一次打开
 
@@ -28,7 +47,7 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 在「闪念」中输入 `#正事 明天修改代码`。左侧会推荐代码图标，输入框下方会显示「分类：正事」和「明天截止 · 月日」。按回车或点右侧按钮后，标题「修改代码」出现在「正事」普通区首位。当前页面仍在「闪念」，「正事」的角标加一，底部短暂显示去向。切到「今天」，展开「明天」即可找到它。
 
-![录入预览](docs/previews/v0.7.1/01-natural-preview.png) ![手动切至目标分类后的结果](docs/previews/v0.7.1/02-natural-result.png)
+[录入预览](docs/previews/v0.7.1/01-natural-preview.png) · [手动切至目标分类后的结果](docs/previews/v0.7.1/02-natural-result.png)
 
 | 输入 | 保存的标题 | 归属 | 截止日 | 推荐图标 |
 | --- | --- | --- | --- | --- |
@@ -62,7 +81,7 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 沿用 SQLite user_version 3，支持 v1、v2、v3 备份。桌面与主题偏好继续使用原有文件。
 
-![今天视图](docs/previews/v0.7.0/01-today-view.png) ![专注挑选](docs/previews/v0.7.0/02-focus-picker.png) ![全部完成](docs/previews/v0.7.0/03-focus-complete.png)
+[今天视图](docs/previews/v0.7.0/01-today-view.png) · [专注挑选](docs/previews/v0.7.0/02-focus-picker.png) · [全部完成](docs/previews/v0.7.0/03-focus-complete.png)
 
 
 ## 桌面与快捷键
@@ -151,11 +170,11 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 1. 先退出旧版。各版本共用 `%LOCALAPPDATA%\MemoFlow\memo_flow.db`，不要同时运行。
 
-2. v0.7.2 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
+2. v0.8.0 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
 
 3. 若需回到旧版，退出两个程序，先将整个数据目录复制到安全位置。另建空的 MemoFlow 数据目录，放入升级前的备份副本，改名为 `memo_flow.db` 后启动旧版。备份只包含升级前的数据。
 
-4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.7.2（不含），涵盖 0.3.x、0.4.0、0.5.x、0.6.0、0.7.0 和 0.7.1。检测到同系列 0.7.2 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
+4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.8.0（不含），涵盖 0.3.x、0.4.0、0.5.x、0.6.0、0.7.0、0.7.1 和 0.7.2。检测到同系列 0.8.0 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
 
 ## 交互
 
@@ -200,7 +219,7 @@ powershell.exe -NoProfile -File .\packaging\build-release.ps1 -Python .\.venv\Sc
 使用同一 EXE 构建 MSI。
 
 ```powershell
-powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.7.2-Setup-x64.msi
+powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.8.0-Setup-x64.msi
 ```
 
 构建 MSI 使用 Windows 自带的 makecab 和 Windows Installer。脚本不会覆盖已有安装包，重复构建请换一个新的输出路径。版本资源与 MSI 产品版本分别维护在 packaging/version.txt 和 packaging/build-msi.ps1 中。
@@ -221,7 +240,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ### 版本与回归范围
 
 - 数据库保持 user_version = 3。测试覆盖首次启动、空库升级、恢复后去重、原子写入失败、静默启动、托盘提醒与热键冲突，并保留原有日期、排序、备份及贴边测试。
-- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{7C2B29B3-81FB-4EA7-82BF-4E3D4E840662}`。MF_OLD 识别 [0.0.0, 0.7.2)，MF_NEW 识别 0.7.2 及更新版本。
+- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{C320BA47-6186-4B81-BBA1-80DDB19FCE58}`。MF_OLD 识别 [0.0.0, 0.8.0)，MF_NEW 识别 0.8.0 及更新版本。
 
 ### 复跑浏览器测试
 
@@ -230,7 +249,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ```powershell
 .\.venv\Scripts\python.exe -m pip install playwright
 .\.venv\Scripts\python.exe -m playwright install chromium
-$env:MEMOFLOW_GUIDE_SHOTS = "docs\previews\v0.7.2"
+$env:MEMOFLOW_STEPS_SHOTS = "docs\previews\v0.8.0"
 .\.venv\Scripts\python.exe tests\desktop_ui.py
 ```
 
@@ -255,7 +274,7 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 
 准备一条置顶、三条普通备忘。轻点正文和卡片内边距，确认都能展开。立即左右滑，确认管理与完成仍可用。按住普通卡片右上留白，等描边出现后拖到置顶卡片上，松手后应只到普通区第一位。按住后原地松手应保持收起，下一次点击正常。按住唯一的置顶卡片应不浮起。展开后分别编辑标题和备注，点击内边距，确认已保存并收起。
 
-- `tests/test_memo.py` 共 60 项。临时库覆盖迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
+- `tests/test_memo.py` 共 68 项。临时库覆盖清单操作、并发写入、非法顺序拦截、专注与撤回、Markdown 导出、JSON 往返、迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
 
 - 在编辑标题时选中文字、拖动和横向滚动。确认卡片保持原位，输入法确认候选词后继续输入。归档后检查只读状态。
 
@@ -264,6 +283,8 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 - 自定义分类改为与已有分类仅大小写不同的同名值应失败，保留原名只换色应成功。内置分类不显示编辑入口。
 
 ## 源码导航
+
+- backend/steps.py 处理步骤读取、校验、事务合并与排序。frontend/steps.js 和 steps.css 管理卡内清单、草稿、拖动、进度与完成提示。
 
 - backend/onboarding.py 处理新手卡、状态标记与托盘提示文案。main.py 在打开数据库前判断是否已有数据文件。
 - frontend/guide.js 和 guide.css 负责指南、动态快捷键和窄窗提示。试玩复用 app.js 的视图切换与 natural.js 的解析预览。

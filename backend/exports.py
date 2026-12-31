@@ -9,6 +9,7 @@ import re
 import webview
 
 from .db import utc_now
+from . import steps
 
 
 def snapshot(database):
@@ -39,6 +40,10 @@ def markdown(data):
             if item.get("due_date"):
                 title += f"  （截止 {item['due_date']}）"
             lines.append(f"- [{mark}] {title}")
+            for step in steps.read(item.get("extra_meta")):
+                check = "x" if step["done"] else " "
+                text = _plain(" ".join(step["text"].splitlines()))
+                lines.append(f"  - [{check}] {text}")
             if item["note"]:
                 lines.extend("  > " + _plain(line) for line in item["note"].splitlines())
         lines.append("")

@@ -126,6 +126,132 @@ class MemoTests(unittest.TestCase):
                 self.assertIn("托盘图标", d.tray.BalloonTipText)
                 (self.folder / "onboarding.json").unlink()
 
+    def test_steps_crud_and_order_timestamp(self):
+        i = self.api.add_item(1, "准备面试")
+        a = self.api.add_step(i, " 改 PPT ")["steps"][0]["id"]
+        b = self.api.add_step(i, "练口语")["steps"][1]["id"]
+        self.assertNotEqual(a, b)
+        self.assertEqual(self.api.edit_step(i, a, " 修改 PPT ")["steps"][0]["text"], "修改 PPT")
+        before = self.api.toggle_step(i, a)
+        with patch("backend.steps.utc_now", side_effect=AssertionError("不能改变编辑时间")):
+            self.api.reorder_steps(i, [b, a])
+        row = self.api.get_view()["items"][0]
+        self.assertEqual(row["steps"], list(reversed(before["steps"])))
+        self.assertEqual(row["updated_at"], before["updated_at"])
+        self.assertTrue(row["steps"][1]["done"])
+        self.assertFalse(self.api.toggle_step(i, a)["steps"][1]["done"])
+        self.api.delete_step(i, b)
+        self.api.delete_step(i, a)
+        self.assertNotIn("steps", json.loads(snapshot(self.db)["items"][0]["extra_meta"]))
+
+    def test_steps_reject_invalid_zero_writes(self):
+        i = self.api.add_item(1, "原子校验")
+        key = self.api.add_step(i, "第一步")["steps"][0]["id"]
+        second = self.api.add_step(i, "第二步")["steps"][1]["id"]
+        before = snapshot(self.db)["items"]
+        for ids in ([key], [key, key], [key, "未知"], [key, second, key], [[], second], None, "ab"):
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                self.api.reorder_steps(i, ids)
+        for method, args in [
+            ("toggle_step", (i, "无效")), ("delete_step", (i, None)),
+            ("edit_step", (i, key, " \n")), ("edit_step", (i, "不存在", "新内容")),
+            ("add_step", (i, 0)), ("add_step", (i, "  ")), ("add_step", (True, "a")),
+            ("add_step", (999, "a")), ("add_step", (i, "\x00"))
+        ]:
+            with self.subTest(method=method), self.assertRaises(ValueError):
+                getattr(self.api, method)(*args)
+        self.assertEqual(snapshot(self.db)["items"], before)
+
+    def test_steps_limit_50(self):
+        i = self.api.add_item(1, "上限")
+        for n in range(50):
+            self.api.add_step(i, str(n))
+        before = snapshot(self.db)["items"]
+        with self.assertRaisesRegex(ValueError, "50"):
+            self.api.add_step(i, "超出上限")
+        self.assertEqual(snapshot(self.db)["items"], before)
+        self.assertEqual(len(self.api.get_view()["items"][0]["steps"]), 50)
+
+    def test_steps_readonly_and_restore(self):
+        i = self.api.add_item(1, "只读")
+        steps = self.api.add_step(i, "步骤")["steps"]
+        key = steps[0]["id"]
+        for action in ("complete", "delete"):
+            token = self.api.act(i, action)
+            rows = self.api.list_trash() if action == "delete" else self.api.get_view(done=True)["items"]
+            self.assertEqual(rows[0]["steps"], steps)
+            before = snapshot(self.db)["items"]
+            for method, args in [("add_step", ("添加",)), ("toggle_step", (key,)),
+                                 ("edit_step", (key, "改写")), ("delete_step", (key,)),
+                                 ("reorder_steps", ([key],))]:
+                with self.subTest(action=action, method=method), self.assertRaises(ValueError):
+                    getattr(self.api, method)(i, *args)
+            self.assertEqual(snapshot(self.db)["items"], before)
+            if action == "complete":
+                self.api.undo(token)
+            else:
+                self.api.restore_trash(i)
+            self.assertEqual(self.api.get_view()["items"][0]["steps"], steps)
+
+    def test_steps_focus_and_move_undo_preserve_extensions(self):
+        i = self.api.add_item(1, "预算")
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET extra_meta=? WHERE id=?", ('{"budget":{"limit":123}}', i))
+        key = self.api.add_step(i, "检查")["steps"][0]["id"]
+        self.api.set_focus(i, True)
+        token = self.api.move_item(i, 2)
+        steps = self.api.toggle_step(i, key)["steps"]
+        self.api.undo(token)
+        row = self.api.get_view(today=True)["groups"]["focus"][0]
+        self.assertEqual(row["steps"], steps)
+        self.assertEqual(json.loads(row["extra_meta"])["focus_order"], 1)
+        self.api.set_focus(i, False)
+        self.assertEqual(json.loads(self.api.get_view()["items"][0]["extra_meta"]),
+                         {"budget":{"limit":123}, "steps":steps})
+        self.api.set_focus(i, True)
+        token = self.api.act(i, "delete")
+        for n in range(3):
+            self.api.set_focus(self.api.add_item(2, str(n)), True)
+        self.api.undo(token)
+        self.assertEqual(json.loads(self.api.get_view()["items"][0]["extra_meta"]),
+                         {"budget":{"limit":123}, "steps":steps})
+
+    def test_steps_invalid_extensions_preserved(self):
+        i = self.api.add_item(1, "历史卡片")
+        for raw in ['[1,2,3]', 'null', '{"steps":5}', '{"steps":[{}]}', '{"steps":null}', '{']:
+            with self.db.connect(write=True) as db:
+                db.execute("UPDATE items SET extra_meta=? WHERE id=?", (raw,i))
+            self.assertEqual(self.api.get_view()["items"][0]["steps"], [])
+            with self.assertRaisesRegex(ValueError, "保留原数据"):
+                self.api.add_step(i, "不应写入")
+            self.assertEqual(snapshot(self.db)["items"][0]["extra_meta"], raw)
+
+    def test_steps_markdown_and_v3_roundtrip(self):
+        from backend.exports import markdown
+        from backend.restore import validate, replace_snapshot
+        i = self.api.add_item(1, "准备面试")
+        self.api.save_note(i, "下周复盘")
+        a = self.api.add_step(i, "核对 [PPT] *终稿*")["steps"][0]["id"]
+        self.api.toggle_step(i, a)
+        self.api.add_step(i, "演练 <开场>")
+        data = json.loads(json.dumps(snapshot(self.db)))
+        self.assertEqual(data["schema_version"], 3)
+        self.assertIn("- [ ] 准备面试\n  - [x] 核对 \\[PPT\\] \\*终稿\\*\n  - [ ] 演练 \\<开场\\>\n  > 下周复盘",
+                      markdown(data))
+        self.api.delete_step(i, a)
+        replace_snapshot(self.db, validate(data))
+        self.assertEqual(snapshot(self.db)["items"], data["items"])
+        self.assertTrue(self.api.get_view()["items"][0]["steps"][0]["done"])
+
+    def test_steps_concurrent_additions(self):
+        from concurrent.futures import ThreadPoolExecutor
+        i = self.api.add_item(1, "并发")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda n: self.api.add_step(i, str(n)), range(10)))
+        entries = self.api.get_view()["items"][0]["steps"]
+        self.assertEqual({e["text"] for e in entries}, set(map(str, range(10))))
+        self.assertEqual(len({e["id"] for e in entries}), 10)
+
     def test_add_item_due_atomic_and_first_unpinned(self):
         pinned = self.api.add_item(2, "置顶")
         self.api.act(pinned, "pin")

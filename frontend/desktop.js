@@ -109,10 +109,10 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   function guard() {
     if (!state) return;
     const field = document.activeElement;
-    const editing = field?.matches('.title-input,.editor,#query,[contenteditable=true]') ||
+    const editing = field?.matches('.title-input,.editor,.step-text,.step-new,#query,[contenteditable=true]') ||
       $('#quick-input').value.length > 0;
     const protect = !!(editing || composing || pressed || blocked() ||
-      $('dialog[open],.popup:not([hidden]),.is-revealed,.is-dragging,.reordering,.is-leaving,.dragging'));
+      $('dialog[open],.popup:not([hidden]),.is-revealed,.is-dragging,.step-dragging,.reordering,.is-leaving,.dragging'));
     const key = String(protect)+motion.matches;
     if (last === key) return;
     last = key;

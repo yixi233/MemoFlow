@@ -23,7 +23,7 @@ function bindGestures({list, ordering, busy, locked, perform, collapse, save}) {
       clickGuard = state.card;
     },HOLD_MS);
   }
-  const control = 'button,input,textarea,select,a,[contenteditable]';
+  const control = 'button,input,textarea,select,a,[contenteditable],.checklist';
   const widthOf = card => $('.actions', card).offsetWidth;
   const translate = (card, dx) => card.style.setProperty('--dx', dx + 'px');
 
@@ -177,7 +177,7 @@ function bindGestures({list, ordering, busy, locked, perform, collapse, save}) {
   // 精确式触控板的双指横滑通常只发送 wheel 事件。
   list.addEventListener('wheel', e => {
     disarm();
-    if (locked() || drag || e.ctrlKey || e.target.closest('textarea')) return;
+    if (locked() || drag || e.ctrlKey || e.target.closest('textarea,.checklist')) return;
     if (e.target.closest('.card')?.querySelector('details[open]') || !getSelection().isCollapsed) return;
     if (!e.deltaX || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.3) return;
     const card = e.target.closest('.card');

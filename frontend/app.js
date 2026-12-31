@@ -335,6 +335,7 @@
     $('#today-tab').setAttribute('aria-pressed',String(today));
     const rows = view.items || [];
     categories = view.categories;
+    natural.refresh();
     category = view.category;
     const expanded = new Set([...list.querySelectorAll('details[open]')].map(el => el.closest('li').dataset.id));
     const scroll = feed.scrollTop;
@@ -366,7 +367,7 @@
   }
 
   // 中文输入法确认候选词的 Enter 不提交表单。
-  function bindForm(form, field, submit) {
+  function bindForm(form, field, submit, prepare = text => text) {
     let composing = false;
     field.addEventListener('compositionstart', () => { composing = true; });
     field.addEventListener('compositionend', () => { composing = false; });
@@ -380,7 +381,9 @@
       e.preventDefault();
       const text = field.value.trim();
       if (!composing && !text && field === nameField) message('分类名称不能为空');
-      if (!composing && text && !busy) change(() => submit(text));
+      if (composing || !text || busy) return;
+      const value = prepare(text);
+      if (value) change(() => submit(value));
     });
   }
 
@@ -430,8 +433,8 @@
     }
     $('#scenes').append(row);
   }
-  function refreshPick() {
-    const suggested = !chosen && !dismissed && Icons.suggest(input.value);
+  function refreshPick(title) {
+    const suggested = !chosen && !dismissed && Icons.suggest(title);
     const key = chosen || suggested;
     pick.classList.toggle('suggested', !!suggested);
     if (key) {
@@ -452,7 +455,7 @@
     for (const button of picker.querySelectorAll('[data-icon]')) {
       button.setAttribute('aria-pressed', String(key === button.dataset.icon));
       button.classList.toggle('recommended', !card && !chosen && !dismissed &&
-        Icons.suggest(input.value) === button.dataset.icon);
+        Icons.suggest(natural.title()) === button.dataset.icon);
     }
     const r = anchor.getBoundingClientRect();
     const h = picker.offsetHeight;
@@ -460,8 +463,11 @@
     picker.style.top = Math.max(6,Math.min(y,innerHeight-h-6)) + 'px';
   }
   pick.onclick = () => showPicker(pick);
-  input.oninput = () => { if (!input.value) dismissed = false; refreshPick(); };
-  refreshPick();
+  const natural = bindNatural(input,()=>categories,title=>{
+    if (!input.value) dismissed = false;
+    refreshPick(title);
+  });
+  natural.refresh();
   picker.onclick = e => {
     const button = e.target.closest('button');
     if (!button) return;
@@ -477,19 +483,26 @@
     } else {
       chosen = icon;
       dismissed = !icon;
-      refreshPick();
+      refreshPick(natural.title());
       input.focus();
     }
   };
-  bindForm($('#composer'), input, async text => {
-    const icon = chosen || (dismissed ? '' : Icons.suggest(text));
-    await api.add_item(current, text, icon);
-    if (input.value.trim() === text) input.value = '';
+  // 在等待草稿队列前固定本次的标题、分类、截止日和图标。
+  bindForm($('#composer'), input, async draft => {
+    const target = draft.category?.id ?? current;
+    const cross = target !== current;
+    await api.add_item(target,draft.title,draft.icon,draft.due?.iso ?? null);
     chosen = '';
     dismissed = false;
-    refreshPick();
-    await render(current, false, true);
+    natural.reset(draft);
+    await render(current,false,!cross);
+    if (cross) message('已记入「'+draft.category.name+'」'+(draft.due ? ' · '+draft.due.label : ''));
     input.focus();
+  }, () => {
+    const draft = natural.snapshot();
+    if (!draft.title) { input.focus(); return; }
+    draft.icon = chosen || (dismissed ? '' : Icons.suggest(draft.title));
+    return draft;
   });
 
   // 新分类使用独立选择状态，不改变草稿图标。
@@ -744,8 +757,7 @@
       drafts.clear();
       chosen = '';
       dismissed = false;
-      input.value = '';
-      refreshPick();
+      natural.reset();
       await render(null,false,true,false);
       input.focus();
     }
@@ -846,6 +858,7 @@
   function refreshDates() {
     if (!api || !dayKey) return;
     const now = dayPanel.clock();
+    if (now !== dayKey) natural.refresh();
     if (dayKey !== now && !busy && !popup && !ordering.active() &&
         !$('dialog[open],.is-dragging,.is-revealed,.editor:focus,.title-input:focus')) {
       change(()=>render(current,history,today));

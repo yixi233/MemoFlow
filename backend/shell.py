@@ -8,6 +8,10 @@ from time import monotonic
 from .desktop import autostart, clamp, run_command, write_desktop
 
 
+TRIGGER = 6
+SNAP_DISTANCE = 16
+
+
 class Desktop:
     def __init__(self, window, instance, folder, cfg, icon):
         self.window, self.instance = window, instance
@@ -25,6 +29,8 @@ class Desktop:
         self.dialogs = 0
         self.edge = self.normal = self.dirty = self.left = self.changed = None
         self.offset = 0
+        self._wait_strip_exit = False
+        self._sliding = False
         self.error = ""
         self.waiting = None
         self.until = 0
@@ -122,55 +128,123 @@ class Desktop:
         self.cfg.update(zip(("x", "y", "width", "height"), self.normal))
         self.dirty = monotonic() + 0.42
 
+    def _hwnd(self):
+        f = self.form
+        if not getattr(f, "IsHandleCreated", True):
+            return None
+        handle = getattr(f, "Handle", None)
+        return handle.ToInt64() if handle else None
+
+    def _geometry(self):
+        hwnd = self._hwnd()
+        if hwnd:
+            from .windows import work_area
+            pair = work_area(hwnd)
+            if pair is not None:
+                return pair
+        # HWND 还不可用或窗口正在重建时，两个矩形一起回退，避免混用比例。
+        f = self.form
+        a = self.F.Screen.FromControl(f).WorkingArea
+        return (f.Left, f.Top, f.Width, f.Height), (a.Left, a.Top, a.Width, a.Height)
+
+    def _pressed(self):
+        if self.F.Control.MouseButtons != getattr(self.F.MouseButtons, "None"):
+            return True
+        if self._hwnd():
+            from .windows import mouse_down
+            return mouse_down()
+        return False
+
+    def _can_fold(self):
+        return (self.ready and not self.guard and not self.dialogs
+                and not self.menu.Visible and self.form.Enabled)
+
     def resize(self, width, height):
         if self.offset or not self.visible():
             return
-        f = self.form
-        area = self.F.Screen.FromControl(f).WorkingArea
-        f.Bounds = self.Rect(
-            *clamp(
-                (f.Left, f.Top, width, height),
-                [(area.Left, area.Top, area.Width, area.Height)],
-                self.minimum,
-            )
-        )
+        (x, y, _, _), area = self._geometry()
+        self.form.Bounds = self.Rect(*clamp((x, y, width, height), [area], self.minimum))
 
     def persist(self):
         write_desktop(self.folder, self.cfg)
         self.dirty = None
 
+    def _flush_position(self, now):
+        try:
+            self.persist()
+        except OSError:
+            self.dirty = now + 5
+            self.error = "桌面配置暂时无法写入，请检查数据目录"
+
     def moved(self, *_):
         f = self.form
-        if (
-            self.offset
-            or self.exiting
-            or getattr(self, "_sliding", False)
-            or f.WindowState != self.F.FormWindowState.Normal
-        ):
+        if (self.offset or self.exiting or self._sliding
+                or f.WindowState != self.F.FormWindowState.Normal):
             return
         self.normal = (f.Left, f.Top, f.Width, f.Height)
         self.edge = None
         self.changed = monotonic()
-        self.remember()
+        # 开启贴边时，拖动过程中的越界坐标不能进入待写配置。
+        if not self.cfg["edge_hide"]:
+            self.remember()
 
-    def snap(self):
+    @staticmethod
+    def _distances(rect, area):
+        x, _, w, _ = rect
+        left, _, width, _ = area
+        return x - left, left + width - (x + w)
+
+    def _over_strip(self):
+        x, y, w, h = self.normal
+        pos = self.F.Cursor.Position
+        start = x if self.edge < 0 else x + w - TRIGGER
+        return start <= pos.X < start + TRIGGER and y <= pos.Y < y + h
+
+    def snap(self, geometry=None):
         if not self.cfg["edge_hide"] or self.offset:
             return
-        area = self.F.Screen.FromControl(self.form).WorkingArea
-        x, y, w, h = self.normal
-        side = min((-1, 1), key=lambda s: abs(x - (area.Left if s < 0 else area.Right - w)))
-        anchor = area.Left if side < 0 else area.Right - w
-        if abs(x - anchor) > 16:
-            self.edge = None
+        rect, area = geometry or self._geometry()
+        left_dist, right_dist = self._distances(rect, area)
+        self.changed = self.left = None
+        if min(left_dist, right_dist) > SNAP_DISTANCE:
+            self.normal, self.edge = rect, None
+            self.remember()
             return
-        rect = clamp(
-            (anchor, y, w, h), [(area.Left, area.Top, area.Width, area.Height)], self.minimum
-        )
-        self.form.Bounds = self.Rect(*rect)
+        pushed = min(left_dist, right_dist) < 0
+        side = -1 if left_dist <= right_dist else 1
+        _, y, w, h = rect
+        anchor = area[0] if side < 0 else area[0] + area[2] - w
+        rect = clamp((anchor, y, w, h), [area], self.minimum)
+        # Bounds 会同步触发 moved()，吸附时不能重新开始计时。
+        self._sliding = True
+        try:
+            self.form.Bounds = self.Rect(*rect)
+        finally:
+            self._sliding = False
         self.normal, self.edge = rect, side
         self.remember()
-        self.left = None
-        self.until = monotonic() + 0.65
+        now = monotonic()
+        self.until = now + 0.65
+        if pushed:
+            # 真实坐标只用于判断推入方向。落盘与下一次展开始终使用靠边矩形。
+            if self._can_fold():
+                self.until = 0
+                self._wait_strip_exit = self._over_strip()
+                self.slide(side * (rect[2] - TRIGGER))
+            self._flush_position(now)
+
+    def _check_position(self, now):
+        # 移动事件可丢失，甚至 changed 可能已清空。每次松手后按实时矩形判断。
+        rect, area = self._geometry()
+        left, right = self._distances(rect, area)
+        if rect != self.normal:
+            self.normal, self.edge = rect, None
+            self.changed = now
+        # 显示器工作区可能在窗口不动时变化，例如任务栏换边。
+        detached = self.edge and (left if self.edge < 0 else right) != 0
+        if (min(left, right) < 0 or detached
+                or (self.changed is not None and now - self.changed >= 0.12)):
+            self.snap((rect, area))
 
     def slide(self, offset):
         if self.offset == offset:
@@ -192,6 +266,7 @@ class Desktop:
             self._sliding = False
 
     def expand(self):
+        self._wait_strip_exit = False
         self.slide(0)
         self.left = None
         self.until = monotonic() + 1.2
@@ -210,44 +285,37 @@ class Desktop:
         if self.instance.requested():
             self.show()
         if self.dirty and now >= self.dirty:
-            try:
-                self.persist()
-            except OSError:
-                self.dirty = now + 5
-                self.error = "桌面配置暂时无法写入，请检查数据目录"
+            self._flush_position(now)
         if self.timer.Interval != 100:
             self.timer.Interval = 100
-        if not f.Visible or f.WindowState != self.F.FormWindowState.Normal:
+        if (not self.cfg["edge_hide"] or self._sliding or not f.Visible
+                or f.WindowState != self.F.FormWindowState.Normal):
             return
-        pressed = self.F.Control.MouseButtons != getattr(self.F.MouseButtons, "None")
-        if self.changed and not pressed and now - self.changed >= 0.12:
-            self.snap()
-            self.changed = None
-        if not self.edge or not self.cfg["edge_hide"]:
+        pressed = self._pressed()
+        if not self.offset and not pressed:
+            self._check_position(now)
+        if not self.edge:
             return
         x, y, w, h = self.normal
-        pos = self.F.Cursor.Position
-        inside = x <= pos.X < x + w and y <= pos.Y < y + h
-        if self.offset and inside:
-            inside = pos.X < x + w + self.offset if self.edge < 0 else pos.X >= x + self.offset
-        if abs(self.offset) == w - 6 and not inside and not self.guard:
-            return  # 已完全收起时，其他应用中的点击不会唤出窗口。
-        safe = (
-            self.ready
-            and not self.guard
-            and not self.dialogs
-            and not pressed
-            and not self.menu.Visible
-            and f.Enabled
-            and now >= self.until
-        )
+        if abs(self.offset) == w - TRIGGER:
+            inside = self._over_strip()
+            # 松手恰落在触发边时，离开再移入才展开。原窗口内其他位置不触发。
+            if not inside:
+                self._wait_strip_exit = False
+            if not self.guard and (not inside or self._wait_strip_exit):
+                return
+        else:
+            pos = self.F.Cursor.Position
+            inside = (x + max(0, self.offset) <= pos.X < x + w + min(0, self.offset)
+                      and y <= pos.Y < y + h)
+        safe = self._can_fold() and not pressed and now >= self.until
         if inside or not safe:
             self.left = None
             if inside and self.offset:
                 self.until = now + 0.4
         elif self.left is None:
             self.left = now
-        target = self.edge * (w - 6) if self.left and now - self.left > 0.52 else 0
+        target = self.edge * (w - TRIGGER) if self.left is not None and now - self.left > 0.52 else 0
         if target != self.offset:
             self.timer.Interval = 16
             delta = target - self.offset
@@ -323,6 +391,13 @@ class Desktop:
             return
         if command == "close":
             command = "hide" if self.cfg["close_to_tray"] and self.tray else "quit"
+        # 拖动后立即最小化或退出时，可能还没到下一次定时检查。
+        # 已经缩进的窗口只能用原来的展开矩形，不能反读当前的半隐坐标。
+        if (self.cfg["edge_hide"] and not self.offset and self.form.Visible
+                and self.form.WindowState == self.F.FormWindowState.Normal):
+            rect, area = self._geometry()
+            self.normal = clamp(rect, [area], self.minimum)
+            self.remember()
         self.expand()
         try:
             self.persist()

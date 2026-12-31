@@ -39,10 +39,12 @@ const Icons = (() => {
   };
   const rules = [
     ['alert',/紧急|加急|务必|截止|urgent/i],['parcel',/取件|快递|包裹/],
-    ['code',/代码|编程|调试|debug|github/i],['receipt',/交费|缴费|账单|报销|还款|付费/],
-    ['gift',/礼物|生日/],['trip',/车票|机票|旅行|酒店|出差/],['cart',/采购|买|购物/],
+    ['code',/代码|编程|调试|debug|github/i],['receipt',/交费|缴费|账单|报销|还款|付费|话费|水电|房租/],
+    ['gift',/礼物|生日/],['trip',/车票|机票|旅行|酒店|出差/],['cart',/采购|买|购物|牛奶|超市/],
+    ['chat',/邮件|发信|e-?mail|导师|回电|打电话|联系|回复/i],
+    ['book',/看书|阅读|读论文/],['pen',/论文|文档|报告|周报|纪要|PPT|方案|写作/i],
     ['calendar',/会议|预约|开会|面试/],['photo',/摄影|拍照|照片/],['coffee',/咖啡/],
-    ['chat',/回电|打电话|联系|回复/],['book',/看书|阅读|读论文/],['meal',/晚饭|午饭|聚餐/]
+    ['meal',/晚饭|午饭|聚餐/]
   ];
   function suggest(text) { return rules.find(([,re])=>re.test(text))?.[0] || ''; }
   const shades = {alert:'rose', gift:'rose', parcel:'amber', coffee:'amber', meal:'amber',

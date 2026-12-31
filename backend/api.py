@@ -194,15 +194,20 @@ class MemoAPI:
                 (category_id,))
             db.execute("DELETE FROM categories WHERE id=?", (category_id,))
 
-    def add_item(self, category_id, content, icon=""):
+    def add_item(self, category_id, content, icon="", due_date=None):
         now = utc_now()
         with self._db.connect(write=True) as db:
+            if (type(category_id) is not int or not 0 < category_id <= 2**63-1
+                    or not db.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone()):
+                raise ValueError("分类不存在，请刷新重试")
+            if not valid_due(due_date):
+                raise ValueError("请输入有效的截止日期（YYYY-MM-DD）")
             # 手排后首位可能不为 0。与普通区最小值同序，新增 ID 最大，
             # ORDER BY sort_order, id DESC 保证新卡在普通区首位且不会整数下溢。
-            return db.execute("""INSERT INTO items(category_id,content,icon,created_at,updated_at,sort_order)
-                SELECT ?,?,?,?,?,COALESCE(MIN(sort_order),0) FROM items
+            return db.execute("""INSERT INTO items(category_id,content,icon,due_date,created_at,updated_at,sort_order)
+                SELECT ?,?,?,?,?,?,COALESCE(MIN(sort_order),0) FROM items
                 WHERE category_id=? AND status='active' AND deleted_at IS NULL AND is_pinned=0""",
-                (category_id, _required(content), _icon(icon), now, now, category_id)).lastrowid
+                (category_id, _required(content), _icon(icon), due_date, now, now, category_id)).lastrowid
 
     def reorder_items(self, category_id, ordered_ids):
         """接收当前分类的完整可见顺序。禁止缺项、重复、跨分类或穿越置顶边界。"""

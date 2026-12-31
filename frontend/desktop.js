@@ -110,7 +110,7 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
     if (!state) return;
     const field = document.activeElement;
     const editing = field?.matches('.title-input,.editor,#query,[contenteditable=true]') ||
-      (field?.matches('#quick-input') && field.value.length > 0);
+      $('#quick-input').value.length > 0;
     const protect = !!(editing || composing || pressed || blocked() ||
       $('dialog[open],.popup:not([hidden]),.is-revealed,.is-dragging,.reordering,.is-leaving,.dragging'));
     const key = String(protect)+motion.matches;
@@ -121,11 +121,21 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   for (const name of ['focusin','focusout','input','pointerdown','pointerup','pointercancel',
                       'compositionstart','compositionend']) {
     document.addEventListener(name,e => {
-      if (name.startsWith('pointer')) pressed = name === 'pointerdown';
+      // 标题栏进入原生拖动循环后可能收不到 pointerup，由 WinForms 检查实际按键。
+      if (name === 'pointerdown') pressed = !e.target.closest('.pywebview-drag-region');
+      else if (name === 'pointerup' || name === 'pointercancel') pressed = false;
       if (name.startsWith('composition')) composing = name === 'compositionstart';
       queueMicrotask(guard);
     },true);
   }
+  function recoverPointer(e) {
+    if (pressed && e.buttons === 0) {
+      pressed = false;
+      guard();
+    }
+  }
+  document.addEventListener('pointermove',recoverPointer,true);
+  document.documentElement.addEventListener('pointerleave',recoverPointer);
   window.addEventListener('blur',()=>{ pressed = false; guard(); });
   motion.addEventListener('change',guard);
   new MutationObserver(guard).observe(document.body,{subtree:true,attributes:true,

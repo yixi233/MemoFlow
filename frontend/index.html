@@ -19,6 +19,7 @@
   <script defer src="desktop.js"></script>
   <link rel="stylesheet" href="today.css">
   <script defer src="today.js"></script>
+  <script defer src="natural.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -160,6 +161,10 @@
       <input id="quick-input" aria-label="新备忘" placeholder="记下此刻的想法…" enterkeyhint="done" disabled>
       <button class="primary icon-btn" type="submit" aria-label="添加备忘" title="添加备忘（Enter）" disabled><svg><use href="#enter"/></svg></button>
     </form>
+    <div id="natural-preview" aria-live="polite" aria-label="快速记录预览" hidden>
+      <button type="button" data-ignore="category" hidden><span></span><svg aria-hidden="true"><use href="#close"/></svg></button>
+      <button type="button" data-ignore="date" hidden><span></span><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
     <div id="archive-caption" hidden aria-live="polite">
       <span class="stat-check"><svg><use href="#check"/></svg></span>
       <span>今日完成 <b id="today-count"></b> 项</span>

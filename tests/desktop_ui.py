@@ -121,6 +121,28 @@ with sync_playwright() as p:
     click("#desktop-close")
     assert not guards[-1][1], guards
     print("PASS switches/guard/shortcut rollback, custom and disable")
+    # 不派发 pointerup，模拟原生移动循环吞掉抬起事件。
+    def pointer(selector, event, buttons):
+        loc(selector).dispatch_event(event, {"buttons": buttons, "pointerId": 7, "isPrimary": True})
+        wait(80)
+
+    pointer(".pywebview-drag-region .logo", "pointerdown", 1)
+    assert not guards[-1][1], "标题栏拖动应交给 WinForms 保护"
+    for selector, event in [("#composer", "pointermove"), ("html", "pointerleave")]:
+        pointer("#composer", "pointerdown", 1)
+        assert guards[-1][1]
+        pointer(selector, event, 1)
+        assert guards[-1][1], "按住鼠标时不能提前解锁"
+        pointer(selector, event, 0)
+        assert not guards[-1][1], "缺少 pointerup 后应自愈"
+    loc("#quick-input").fill("未提交")
+    pointer("#composer", "pointerdown", 1)
+    pointer("html", "pointerleave", 0)
+    assert guards[-1][1], "自愈不能清除输入保护"
+    loc("#quick-input").fill("")
+    wait(100)
+    assert not guards[-1][1]
+    print("PASS native drag region, lost pointerup, recovery on move/leave and draft protection")
     click("#window-pin")
     assert state["on_top"]
     mouse.move(391, 648)
@@ -372,6 +394,234 @@ with sync_playwright() as p:
         assert loc(".day-group.due small").inner_text()=="2"
         assert loc("#day-total").inner_text()=="今日待办 3 件"
     print("PASS today move + undo, title + note + regroup, category focus, midnight")
+
+    # v0.7.1 · 在新的真实 SQLite 库中复跑，不复用上面的模拟跨日时钟。
+    api = MemoAPI(Database(Path(tmp.name) / "natural.db"))
+    today = date.today()
+    def iso(delta):
+        return (today + timedelta(days=delta)).isoformat()
+
+    for cat, title, icon, days in [
+        (1, "整理年度阅读笔记", "book", None),
+        (1, "试试柚子手冲咖啡", "coffee", None),
+        (1, "拍一组冬日街景", "photo", None),
+        (1, "记录新年的三个愿望", "star", None),
+        (2, "整理实验结果图", "photo", None),
+        (2, "给导师回复邮件", "chat", None),
+        (2, "提交本周进展报告", "pen", 0),
+        (3, "去花店买一束郁金香", "cart", None),
+    ]:
+        api.add_item(cat, title, icon, None if days is None else iso(days))
+    def load_memo(mode="light"):
+        page.goto(root.joinpath("index.html").as_uri() + "#" + mode)
+        page.reload()
+        loc("#quick-input:enabled").wait_for()
+        assert ev("document.documentElement.dataset.appearance") == mode
+
+    load_memo()
+    field = loc("#quick-input")
+    bar = loc("#natural-preview")
+    cat_hint, date_hint = "[data-ignore=category]", "[data-ignore=date]"
+    preview = os.environ.get("MEMOFLOW_NATURAL_SHOTS")
+    def submit(cat, title, icon="", due=None, button=False):
+        count = api.get_view()["categories"]
+        expected = next(c["count"] for c in count if c["id"] == cat) + 1
+        if button:
+            click("#composer button[type=submit]")
+        else:
+            field.press("Enter")
+        page.wait_for_function("() => !document.querySelector('#quick-input').value")
+        badge = '.chip[data-id="' + str(cat) + '"] b'
+        page.wait_for_function("([s,n])=>document.querySelector(s)?.textContent===String(n)",
+                               arg=[badge, expected])
+        row = api.get_view(cat)["items"][0]
+        assert (row["content"], row["icon"], row["due_date"]) == (title, icon, due), row
+        assert bar.is_hidden()
+        return row["id"]
+
+    assert bar.is_hidden()
+    top = loc("#feed").bounding_box()["y"]
+    field.fill("牛奶")
+    assert bar.is_hidden() and loc("#feed").bounding_box()["y"] == top
+    assert loc("#pick.suggested").count() and "采购" in loc("#pick").get_attribute("title")
+    field.fill("#正事 明天修改代码")
+    assert loc(cat_hint).inner_text() == "分类：正事"
+    assert "明天截止" in loc(date_hint).inner_text()
+    assert "代码" in loc("#pick.suggested").get_attribute("title")
+    demo("01-natural-preview")
+    tomorrow_id = submit(2, "修改代码", "code", iso(1))
+    assert loc(".chip[aria-pressed=true]").get_attribute("data-id") == "1"
+    assert loc("#toast").inner_text() == "已记入「正事」 · 明天截止"
+    click('.chip[data-id="2"]')
+    card = '.card[data-id="' + str(tomorrow_id) + '"]'
+    assert loc(card + " .due-badge").inner_text() == "明天截止"
+    assert loc(card).get_attribute("data-icon") == "code"
+    demo("02-natural-result")
+    field.fill("今天提交文档")
+    today_id = submit(2, "提交文档", "pen", iso(0), True)
+    click("#today-tab")
+    assert loc('.day-group.due ~ .card[data-id="' + str(today_id) + '"]').count()
+    assert loc(".tomorrow button").get_attribute("aria-expanded") == "false"
+    assert not loc(card).count()
+    click(".tomorrow button")
+    assert loc(".tomorrow ~ " + card).count() == 1
+    summon()
+    field.fill("明天取快递")
+    submit(2, "取快递", "parcel", iso(1))
+    field.fill("周五之前交论文")
+    submit(2, "交论文", "pen", iso((4-today.weekday()) % 7))
+    field.fill("3天后买车票")
+    submit(2, "买车票", "trip", iso(3))
+    field.fill("#生活 买牛奶")
+    submit(3, "买牛奶", "cart")
+    field.fill("下周一给导师发邮件")
+    submit(2, "给导师发邮件", "chat", iso(7-today.weekday()))
+    print("PASS six capture examples, atomic due, badge, toast, today and tomorrow")
+
+    field.fill("#生活 明天取快递")
+    click(date_hint)
+    assert field.input_value() == "#生活 明天取快递" and loc(cat_hint).is_visible()
+    field.fill("#生活 明天取两个快递")
+    assert loc(date_hint).is_hidden()
+    submit(3, "明天取两个快递", "parcel")
+    field.fill("#生活 明天买牛奶")
+    click(cat_hint)
+    assert loc(date_hint).is_visible() and loc(cat_hint).is_hidden()
+    field.fill("#闪念 后天买牛奶")
+    submit(2, "#闪念 买牛奶", "cart", iso(2))
+    field.fill("《明天之后》观影笔记 #生活")
+    click(date_hint)
+    click(cat_hint)
+    submit(2, "《明天之后》观影笔记 #生活")
+    field.fill("准备周五之前要交的论文")
+    submit(2, "准备周五之前要交的论文", "pen", iso((4-today.weekday()) % 7))
+    field.fill("明天")
+    submit(2, "明天", "", iso(1))
+    for raw in ("#不存在的分类 记录", "#123", "#TODO", "#C++", "随记 #生活 电影"):
+        field.fill(raw)
+        assert bar.is_hidden()
+        submit(2, raw)
+    before = api.get_view()["categories"]
+    field.fill("#生活 ")
+    field.press("Enter")
+    click("#composer button[type=submit]")
+    assert api.get_view()["categories"] == before and field.input_value() == "#生活 "
+    click(cat_hint)
+    field.fill("")
+    field.fill("取快递 明天前 #生活")
+    click(date_hint)
+    field.fill("")
+    field.fill("取快递 明天前 #生活")
+    assert loc(cat_hint).is_visible() and loc(date_hint).is_visible()
+    submit(3, "取快递", "parcel", iso(1))
+    print("PASS independent ignores, raw tags, empty title, middle date, reset on clear/submit")
+
+    # 候选期间的 input 和表单默认提交，均不得提前解析或入库。
+    field.fill("")
+    ev("""() => {
+      const f = document.querySelector('#quick-input');
+      f.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    }""")
+    wait(100)
+    assert guards[-1][1]
+    before = api.get_view()["categories"]
+    ev("""() => {
+      const f = document.querySelector('#quick-input');
+      f.value='明天取快递';
+      f.dispatchEvent(new InputEvent('input',{isComposing:true,bubbles:true}));
+      f.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));
+      f.form.requestSubmit();
+    }""")
+    wait(120)
+    assert bar.is_hidden() and api.get_view()["categories"] == before
+    ev("document.querySelector('#quick-input').dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))")
+    assert loc(date_hint).is_visible()
+    ev("document.querySelector('#quick-input').blur()")
+    wait(120)
+    assert guards[-1][1]
+    click("#pick")
+    assert loc("#scenes .choices").count() == 4 and loc("#scenes button").count() == 20
+    click('#scenes button[data-icon="gift"]')
+    field.fill("明天买车票")
+    submit(2, "买车票", "gift", iso(1))
+    field.fill("明天取快递")
+    click("#pick")
+    click("#clear-icon")
+    assert not loc("#pick.suggested").count()
+    submit(2, "取快递", "", iso(1))
+    field.fill("明天取快递")
+    assert loc("#pick.suggested").count()
+    click("#today-tab")
+    assert bar.is_hidden()
+    summon()
+    assert bar.is_visible()
+    print("PASS composition, unfocused draft guard, picker, opt-out, quick summon")
+
+    # 固定本地日历日，避免测试只在某个星期或年份通过。
+    samples = [
+        ("今天",0), ("明天前",1), ("后天",2), ("大后天",3), ("3 天后",3),
+        ("365天后",365), ("本周一",-3), ("这周三",-1), ("周四",0), ("周一",4),
+        ("星期三",6), ("周五之前",1), ("周五前",1), ("下周一截止",4),
+        ("周日",3), ("周天",3), ("星期天",3), ("下星期日",10), ("下周天",10),
+        ("12月31日",0), ("1月1号",1), ("1月15日",15), ("3月8号",67),
+    ] + [(n+"天后",i) for i,n in enumerate("一二三四五六七",1)]
+    for word, days in samples:
+        expected = (date(2026,12,31) + timedelta(days=days)).isoformat()
+        for raw in (word+"任务", "任务 "+word):
+            result = ev("s=>Natural.parse(s,[],{},new Date(2026,11,31,23,59))",raw)
+            assert result["due"]["iso"] == expected and result["title"] == "任务", (word,result)
+    for word in ("0天后", "366天后", "10001天后", "十三天后", "八天后", "-1天后",
+                 "1.5天后", "2月30日", "13月1日", "0月1号", "4月31号", "2月29日", "#明天"):
+        result = ev("s=>Natural.parse(s,[],{},new Date(2026,0,1))",word+" 任务")
+        assert not result["due"] and result["title"] == word+" 任务", result
+    assert ev("Natural.parse('2月29日测试',[],{},new Date(2027,11,31)).due.iso") == "2028-02-29"
+    assert ev("Natural.parse('周日休息',[],{},new Date(2027,0,3)).due.iso") == "2027-01-03"
+    assert ev("Natural.parse('下周一出发',[],{},new Date(2027,0,3)).due.iso") == "2027-01-04"
+    for icon, words in {
+        "pen":"论文 文档 报告 周报 纪要 PPT ppt 方案 写作 会议纪要",
+        "chat":"邮件 发信 email EMAIL 导师 回电 联系 回复",
+        "cart":"牛奶 买菜 超市 采购 购物",
+        "receipt":"话费 水电 房租 账单 报销 缴费 还款",
+        "code":"代码", "trip":"买车票", "parcel":"取快递",
+    }.items():
+        for word in words.split():
+            assert ev("s=>Icons.suggest(s)",word) == icon,word
+    print("PASS local date matrix, Monday weeks, rollover, leap day, rejected numbers and keywords")
+
+    for name in ("闪念", "生活", "正事", "以后再说"):
+        draft = ev("name=>Natural.parse('#'+name+' 写周报',[{name}])",name)
+        assert draft["category"]["name"] == name and draft["title"] == "写周报"
+    assert ev("Natural.parse('9'.repeat(50000)+'天后出行',[]).due") is None
+    assert ev("Natural.parse('明天前往车站',[]).title") == "前往车站"
+    custom = api.add_category("Lab Notes")
+    long_name = "研究生申请材料与项目会议记录"
+    api.add_category(long_name, "pen", "mint")
+    load_memo()
+    field.fill("明天写周报 #lAb nOtEs")
+    submit(custom, "写周报", "pen", iso(1))
+    for mode in ("dark","light"):
+        page.set_viewport_size({"width":320,"height":420})
+        load_memo(mode)
+        for label in ("生活",long_name):
+            field.fill("#"+label+" 下星期日给导师发邮件")
+            assert loc(cat_hint).is_visible() and loc(date_hint).is_visible()
+            assert ev("""() => {
+              const bar=document.querySelector('#natural-preview'), feed=document.querySelector('#feed');
+              const rect=bar.getBoundingClientRect();
+              return [bar,feed,document.querySelector('#composer'),document.documentElement]
+                .every(el=>el.scrollWidth<=el.clientWidth+1) &&
+                rect.bottom<=feed.getBoundingClientRect().top && feed.clientHeight>100 &&
+                [...bar.querySelectorAll('button')].every(btn=>{
+                  const r=btn.getBoundingClientRect();
+                  return r.left>=rect.left-1 && r.right<=rect.right+1 && r.width>35;
+                });
+            }""")
+        click(cat_hint)
+        click(date_hint)
+        assert bar.is_hidden()
+    assert not errors, errors
+    print("PASS custom categories, case and spaces, 320x420 dark/light and long names")
+
 
     b.close()
 tmp.cleanup()

@@ -191,6 +191,33 @@ h1 { font-size: 26px; font-weight: 700; letter-spacing: .5px; }
 #quick-input { height: 100%; flex: 1; outline: none; color: var(--ink); }
 #composer button { width: 34px; height: 34px; border-radius: 11px; }
 #composer button svg { stroke-width: 2.2; }
+/* 与输入区和列表同处纵向布局，长分类名先省略，保留关闭按钮。 */
+#natural-preview {
+  display: flex;
+  gap: 6px;
+  margin: 8px var(--pad) 0;
+}
+#app:is(.today,.browsing,[data-view="done"]) #natural-preview { display: none; }
+#natural-preview button {
+  min-width: 0;
+  flex: 0 1 auto;
+  height: 26px;
+  padding: 0 7px 0 10px;
+  gap: 6px;
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--tone) 14%, var(--edge));
+  border-radius: 14px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 7%, var(--solid));
+}
+#natural-preview button[data-ignore=date] { flex-shrink: 0; max-width: 72%; }
+#natural-preview button:hover { background: color-mix(in srgb, var(--tone) 15%, var(--solid)); }
+#natural-preview span { overflow: hidden; text-overflow: ellipsis; }
+#natural-preview button svg { width: 13px; height: 13px; opacity: .82; stroke-width: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  #natural-preview button { animation: hint-in 150ms ease-out; }
+}
+@keyframes hint-in { from { opacity: 0; translate: 0 -3px; } }
 #archive-caption { font-size: 12px; padding: 8px var(--pad); color: var(--sub); background: var(--glass); }
 
 /* 仅列表纵向滚动。卡片内的手势区域保留原生纵向平移。 */

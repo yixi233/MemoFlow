@@ -52,6 +52,42 @@ register = bind(user, "RegisterHotKey", W.BOOL, W.HWND, C.c_int, W.UINT, W.UINT)
 unregister = bind(user, "UnregisterHotKey", W.BOOL, W.HWND, C.c_int)
 
 
+class MonitorInfo(C.Structure):
+    _fields_ = [
+        ("cbSize", W.DWORD),
+        ("rcMonitor", W.RECT),
+        ("rcWork", W.RECT),
+        ("dwFlags", W.DWORD),
+    ]
+
+
+_key_state = bind(user, "GetAsyncKeyState", W.SHORT, C.c_int)
+_monitor = bind(user, "MonitorFromWindow", W.HANDLE, W.HWND, W.DWORD)
+_monitor_info = bind(user, "GetMonitorInfoW", W.BOOL, W.HANDLE, C.POINTER(MonitorInfo))
+_window_rect = bind(user, "GetWindowRect", W.BOOL, W.HWND, C.POINTER(W.RECT))
+
+
+def mouse_down():
+    # 低位仅表示曾经按过，高位才表示当前仍按住。
+    return any(_key_state(key) & 0x8000 for key in (0x01, 0x02))
+
+
+def work_area(hwnd):
+    """在调用线程的 DPI 上下文中成对读取窗口和工作区，均返回 (x, y, w, h)。"""
+    if not hwnd:
+        return None
+    monitor = _monitor(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+    info = MonitorInfo(cbSize=C.sizeof(MonitorInfo))
+    window = W.RECT()
+    if not monitor or not _monitor_info(monitor, C.byref(info)) or not _window_rect(hwnd, C.byref(window)):
+        return None
+
+    def rect(r):
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+    return rect(window), rect(info.rcWork)
+
+
 class Instance:
     def __init__(self, folder):
         self.name = instance_name(folder)

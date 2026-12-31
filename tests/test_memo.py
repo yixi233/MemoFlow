@@ -1,6 +1,7 @@
 """从项目根目录运行 python -m unittest discover -s tests -v。所有数据均为临时数据。"""
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -24,6 +25,44 @@ class MemoTests(unittest.TestCase):
         self.api = MemoAPI(self.db)
         self.window = Mock()
         self.api._bind_window(self.window)
+
+    def test_add_item_due_atomic_and_first_unpinned(self):
+        pinned = self.api.add_item(2, "置顶")
+        self.api.act(pinned, "pin")
+        older = self.api.add_item(2, "原普通卡")
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET sort_order=-25 WHERE id=?", (older,))
+            # 禁止事后 UPDATE，确保截止日随 INSERT 一并落盘。
+            db.execute("""CREATE TRIGGER no_second_write BEFORE UPDATE ON items
+                          BEGIN SELECT RAISE(ABORT,'unexpected second write'); END""")
+        uid = self.api.add_item(2, " 修改代码 ", "code", due_date="2028-02-29")
+        rows = self.api.get_view(2)["items"]
+        self.assertEqual([row["id"] for row in rows], [pinned, uid, older])
+        row = rows[1]
+        self.assertEqual((row["content"], row["icon"], row["due_date"], row["sort_order"]),
+                         ("修改代码", "code", "2028-02-29", -25))
+        self.assertIsNone(rows[2]["due_date"])
+        self.assertEqual(self.counts(), [0, 3, 0, 0])
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+
+    def test_add_invalid_date_keeps_database(self):
+        before = snapshot(self.db)
+        for bad in ["", "2027-02-29", "2027-13-01", "2027-02-30", "2028-2-9", "明天", 1, False, []]:
+            with self.subTest(due=bad), self.assertRaisesRegex(ValueError, "截止日期"):
+                self.api.add_item(2, "无效日期", "pen", bad)
+            self.assertEqual(snapshot(self.db)["items"], before["items"])
+
+    def test_add_missing_category_keeps_database(self):
+        removed = self.api.add_category("临时")
+        self.api.delete_category(removed)
+        before = self.counts()
+        for bad in [removed, None, True, 0, -1, 2**64, "2"]:
+            with self.subTest(category=bad), self.assertRaisesRegex(ValueError, "分类不存在"):
+                self.api.add_item(bad, "无效分类", "pen", "2028-02-29")
+        self.assertEqual(self.counts(), before)
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM items").fetchone()[0], 0)
 
     def counts(self):
         return [c["count"] for c in self.api.get_view()["categories"]]
@@ -112,9 +151,9 @@ class MemoTests(unittest.TestCase):
             b.close()
             other.close()
 
-    def test_edge_safety_and_geometry(self):
+    def _edge_desktop(self):
         from types import SimpleNamespace as NS
-        from backend.desktop import DEFAULTS, read_desktop
+        from backend.desktop import DEFAULTS
         from backend.shell import Desktop
         inst = Mock()
         inst.requested.return_value = False
@@ -127,12 +166,184 @@ class MemoTests(unittest.TestCase):
                  MouseButtons=NS(**{"None":0}), Cursor=NS(Position=pos), Screen=NS(FromControl=lambda f: NS(WorkingArea=area)))
         d.Rect = lambda *args: args
         d.Region = lambda r: r
-        d.form = NS(Visible=True, Enabled=True, TopMost=False, WindowState=0, Left=880, Top=54)
+        class Form(NS):
+            @property
+            def Bounds(self):
+                return self.Left, self.Top, self.Width, self.Height
+
+            @Bounds.setter
+            def Bounds(self, value):
+                self.Left, self.Top, self.Width, self.Height = value
+                d.moved(self, None)  # WinForms 同步派发 LocationChanged
+
+        d.form = Form(Visible=True, Enabled=True, TopMost=False, WindowState=0,
+                      Left=880, Top=54, Width=396, Height=652)
         d.timer = NS(Interval=100)
         d.menu = NS(Visible=False)
         d.minimum = (320, 420)
         d.ready = d.reduced = True
-        d.normal = (880, 54, 396, 652)
+        d.normal = d.form.Bounds
+        return d, pos
+
+    def test_snap_past_edges_and_bounds_reentry(self):
+        from backend.desktop import read_desktop
+        for x, side, anchor, cursor in [(-80, -1, 0, 110), (960, 1, 884, 1100),
+                                         (1014, 1, 884, 1170)]:
+            with self.subTest(x=x):
+                d, pos = self._edge_desktop()
+                pos.X, pos.Y = cursor, 68  # 松手点仍在原窗口及展开后标题栏内
+                d.form.Bounds = (x, 54, 396, 652)
+                d.until = float("inf")
+                with patch.object(d, "remember", wraps=d.remember) as remember:
+                    d.tick()  # 越界必须在首次松手检查完成，不等待 moved 防抖
+                    remember.assert_called_once()
+                self.assertIsNone(d.changed)
+                self.assertFalse(d._sliding)
+                self.assertEqual(d.normal, (anchor, 54, 396, 652))
+                self.assertEqual((d.edge, d.offset, d.form.Left), (side, side*390, anchor+side*390))
+                self.assertEqual(d.form.Region[2], 6)
+                d.moved()
+                d.tick()
+                self.assertEqual(d.offset, side*390)
+                cfg = read_desktop(self.folder)
+                self.assertEqual(tuple(cfg[k] for k in ("x","y","width","height")), d.normal)
+                pos.X = 1 if side < 0 else 1278
+                d.tick()
+                self.assertEqual((d.form.Left, d.offset), (anchor, 0))
+                d.form.Bounds = (17 if side < 0 else 867, 54, 396, 652)
+                d.snap()
+                self.assertIsNone(d.edge)
+
+    def test_push_protections_and_strip_reentry(self):
+        for name in ("guard", "dialogs", "menu", "disabled", "startup"):
+            with self.subTest(protection=name):
+                d, pos = self._edge_desktop()
+                d.guard = name == "guard"
+                d.dialogs = int(name == "dialogs")
+                d.menu.Visible = name == "menu"
+                d.form.Enabled = name != "disabled"
+                d.ready = name != "startup"
+                d.form.Bounds = (1014, 54, 396, 652)
+                d.tick()
+                self.assertEqual((d.edge, d.form.Left, d.offset, d.cfg["x"]), (1, 884, 0, 884))
+        d, pos = self._edge_desktop()
+        pos.X, pos.Y = 1274, 66
+        d.form.Bounds = (1014, 54, 396, 652)
+        d.tick()
+        d.tick()
+        self.assertEqual(d.offset, 390)  # 直接在触发边松手不能立即弹开
+        pos.X = 1273
+        d.tick()
+        self.assertEqual(d.offset, 390)
+        d.reduced = False
+        pos.X = 1274
+        d.tick()
+        self.assertTrue(0 < d.offset < 390)
+        for _ in range(25):
+            d.tick()
+        self.assertEqual((d.offset, d.form.Left, d.cfg["x"]), (0, 884, 884))
+
+    def test_light_snap_waits_for_pointer_exit(self):
+        for x, side, anchor in [(0,-1,0), (12,-1,0), (16,-1,0),
+                                 (884,1,884), (872,1,884), (868,1,884)]:
+            with self.subTest(x=x), patch("backend.shell.monotonic", return_value=100) as clock:
+                d, pos = self._edge_desktop()
+                pos.X, pos.Y = anchor+120, 64
+                d.form.Bounds = (x, 54, 396, 652)
+                clock.return_value += 0.2
+                d.tick()
+                self.assertEqual((d.edge, d.form.Left, d.offset), (side, anchor, 0))
+                clock.return_value += 2
+                d.tick()
+                self.assertEqual(d.offset, 0)
+                pos.X = 600
+                d.tick()
+                clock.return_value += 0.51
+                d.tick()
+                self.assertEqual(d.offset, 0)
+                clock.return_value += 0.02
+                d.tick()
+                self.assertEqual(d.offset, side*390)
+
+    def test_edge_live_recovery_without_moved(self):
+        for stale in (True, False):
+            with self.subTest(stale=stale):
+                d, pos = self._edge_desktop()
+                d.form.Left = 1014  # 故意不触发 LocationChanged
+                if not stale:
+                    d.normal = d.form.Bounds
+                self.assertIsNone(d.changed)
+                for obj, attr, value in [(d.F.Control, "MouseButtons", 1), (d.form, "Visible", False),
+                                         (d.form, "WindowState", 1), (d, "_sliding", True)]:
+                    with patch.object(obj, attr, value):
+                        d.tick()
+                        self.assertEqual((d.form.Left, d.offset), (1014, 0))
+                with patch.dict(d.cfg, edge_hide=False):
+                    d.tick()
+                    self.assertEqual(d.form.Left, 1014)
+                d.tick()
+                self.assertEqual((d.edge, d.offset, d.normal[0]), (1, 390, 884))
+                # 半隐位置不能被下一帧当成新的越界位置。
+                with patch.object(d, "_geometry", side_effect=AssertionError("读取了半隐坐标")):
+                    d.tick()
+                d.expand()
+                d.form.Left = 420
+                d.tick()
+                self.assertIsNone(d.edge)
+                self.assertEqual(d.normal[0], 420)
+
+    def test_edge_minimize_saves_only_expanded_position(self):
+        from backend.desktop import read_desktop
+        for x, folded, expected in [(325, False, 325), (1014, False, 884),
+                                     (1014, True, 884), (-80, True, 0)]:
+            with self.subTest(x=x, folded=folded):
+                d, _ = self._edge_desktop()
+                d.form.Bounds = (x, 54, 396, 652)
+                if folded:
+                    d.tick()
+                    self.assertEqual(abs(d.offset), 390)
+                d.finish("minimize")
+                self.assertEqual(read_desktop(self.folder)["x"], expected)
+                self.assertEqual(d.form.WindowState, d.F.FormWindowState.Minimized)
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32")
+    def test_edge_native_geometry_and_hardware_buttons(self):
+        from backend import windows
+        d, _ = self._edge_desktop()
+        d.form.Handle = Mock()
+        d.form.Handle.ToInt64.return_value = 123
+        # 模拟负坐标副屏，WinForms 的缓存仍指向主屏。
+        def monitor_info(handle, pointer):
+            info = pointer._obj
+            self.assertEqual(info.cbSize, windows.C.sizeof(windows.MonitorInfo))
+            info.rcWork = windows.W.RECT(-1600, 30, 0, 1000)
+            return True
+
+        def window_rect(handle, pointer):
+            r = pointer._obj
+            r.left, r.top, r.right, r.bottom = -266, 60, 130, 712
+            return True
+
+        with patch.object(windows, "_monitor", return_value=7) as monitor, \
+             patch.object(windows, "_monitor_info", side_effect=monitor_info), \
+             patch.object(windows, "_window_rect", side_effect=window_rect), \
+             patch.object(windows, "_key_state") as key:
+            for code in (1, 2):
+                key.side_effect = lambda k: -32768 if k == code else 0
+                d.tick()
+                self.assertEqual(d.offset, 0)
+                monitor.assert_not_called()
+            key.side_effect = lambda k: 1  # 低位表示曾经按过
+            d.tick()
+            monitor.assert_called_once_with(123, 2)
+            self.assertEqual((d.normal, d.offset), ((-396, 60, 396, 652), 390))
+            d.expand()
+            monitor.return_value = 0
+            self.assertEqual(d._geometry(), (d.form.Bounds, (0, 0, 1280, 900)))
+
+    def test_edge_safety_and_geometry(self):
+        from backend.desktop import read_desktop
+        d, pos = self._edge_desktop()
         d.snap()
         self.assertEqual(d.normal, (884, 54, 396, 652))
 
@@ -165,7 +376,7 @@ class MemoTests(unittest.TestCase):
         pos.X = 1278
         d.tick()
         self.assertEqual((d.form.Left,d.offset,d.form.TopMost), (884,0,False))
-        d.normal = (6, 54, 396, 652)
+        d.form.Bounds = (6, 54, 396, 652)
         d.snap()
         idle()
         self.assertEqual((d.form.Left, d.form.Region), (-390, (390,0,6,652)))
@@ -173,7 +384,7 @@ class MemoTests(unittest.TestCase):
         self.assertEqual((d.form.Left,d.offset), (0,0))
         self.api.desktop_resize(2560, 123)
         self.assertEqual(d.form.Bounds, (0,54,1280,420))
-        d.normal = (40, 54, 396, 652)
+        d.form.Bounds = (40, 54, 396, 652)
         d.snap()
         self.assertIsNone(d.edge)
 

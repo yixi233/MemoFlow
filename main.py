@@ -1,4 +1,6 @@
 import os
+import json
+from urllib.parse import quote
 import subprocess
 import sys
 from threading import Event, Timer
@@ -9,7 +11,7 @@ import webview
 from backend.api import MemoAPI
 from backend.db import Database
 from backend.onboarding import seed_starters
-from backend.preferences import read_theme, window_color
+from backend.preferences import read_appearance, window_color
 
 
 def run(instance, data):
@@ -36,28 +38,29 @@ def run(instance, data):
             None, f"无法安全打开数据库，已停止启动。\n{exc}\n\n数据目录：{data}", "MemoFlow", 0x10)
         return
 
-    theme = read_theme(data)
+    appearance = read_appearance(data)
+    fragment = quote(json.dumps(appearance, separators=(",", ":")))
     index = frontend / "index.html"
     # 用 file URI 直接读取本地文件，避免启动回环 HTTP 服务。
     start_hidden = bool(instance and "--tray" in sys.argv[1:])
     window = webview.create_window(
         hidden=start_hidden,
         title="Memo Flow",
-        url=index.as_uri() + "#" + theme,
+        url=index.as_uri() + "#" + fragment,
         js_api=api,
         width=396,
         height=652,
         min_size=(320, 420),
         frameless=True,
         easy_drag=False,  # 仅 .pywebview-drag-region 可拖动窗口
-        background_color=window_color(theme),
+        background_color=window_color(appearance["theme"], appearance["palette"]),
     )
     api._bind_window(window)
     if instance:
         from backend.desktop import read_desktop
         from backend.shell import Desktop
         service = Desktop(window, instance, data, read_desktop(data), frontend / "memo.ico",
-                          start_hidden=start_hidden)
+                          start_hidden=start_hidden, appearance=appearance)
         api._desktop = service
         window.events.before_show += service.setup
     # 某些受限桌面无法启动 WebView2 的子进程。只在首次连接超时时

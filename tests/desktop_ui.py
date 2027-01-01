@@ -1,6 +1,9 @@
 """可选的 Chromium 集成测试。SQLite 和应用页面真实运行，桌面系统调用以测试替身替代。"""
 
+import base64
+import json
 import os
+from urllib.parse import quote
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -11,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.db import Database
 from backend.api import MemoAPI
 from backend.desktop import DEFAULTS
+from backend.preferences import window_color
 
 tmp = tempfile.TemporaryDirectory()
 root = Path(__file__).resolve().parents[1] / "frontend"
@@ -33,13 +37,18 @@ api.set_due_date(4, (date.today() + timedelta(days=1)).isoformat())
 state = dict(DEFAULTS, registered=DEFAULTS["hotkey"], autostart=False, error="")
 actions = []
 guards = []
+previews = []
+has_desktop = True
 sizes = []
 errors = []
 
 
 def bridge(k, args):
+    if k == "preview_opacity":
+        previews.append(args[0])
+        return args[0]
     if k == "desktop_state":
-        return state.copy()
+        return state.copy() if has_desktop else None
     if k == "desktop_guard":
         guards.append(args)
         return
@@ -1007,6 +1016,248 @@ with sync_playwright() as p:
     step_width()
     assert not errors,errors
     print("PASS 50-step cap, preserved overflow input and long text at 320px")
+
+    # 0.8.5 · 从桌面入口同样的 URL 片段冷启动，不借用上一页的 DOM 状态。
+    preview = os.environ.get("MEMOFLOW_APPEARANCE_SHOTS")
+    api = MemoAPI(Database(Path(tmp.name) / "looks" / "memo_flow.db"))
+    api.add_item(1, "周末去湖边骑行", "trip")
+    api.add_item(1, "试试新到的咖啡豆", "coffee")
+    reading = api.add_item(1, "整理本周的读书笔记", "book")
+    api.save_note(reading, "把喜欢的段落抄进手账")
+    api.add_item(1, "去花店买一束郁金香", "cart", (date.today()+timedelta(days=1)).isoformat())
+    task = api.add_item(1, "准备博士面试", "pen", date.today().isoformat())
+    for text in ["整理研究经历", "精简演示文稿", "计时演练"]:
+        api.add_step(task,text)
+    for step in api.get_view()["items"][0]["steps"][:2]:
+        api.toggle_step(task,step["id"])
+    api.add_item(2,"提交项目周报","case")
+    api.add_item(2,"给导师回邮件","chat")
+    api.add_item(3,"去超市买牛奶","cart")
+    api.add_item(4,"整理旅行照片","photo")
+    palettes = dict(mist="晨雾紫",jade="青屿绿",sky="晴空蓝",sunset="落日橙",
+                    moonlight="月夜蓝",graphite="墨石灰")
+
+    def cold_load():
+        fragment = quote(json.dumps(api.get_appearance(), separators=(",",":")))
+        page.goto("about:blank")
+        page.goto((root/"index.html").as_uri()+"#"+fragment)
+        loc("#quick-input:enabled").wait_for()
+        wait(260)
+        assert ev("document.documentElement.dataset.palette")==api.get_appearance()["palette"]
+
+    def settings():
+        click("#data-menu")
+        click("#appearance-open")
+        assert loc("#appearance-dialog").is_visible() and (not has_desktop or guards[-1][1])
+
+    def fits(selector):
+        bad = ev("""s=>[...document.querySelectorAll(s)].filter(el=>el.scrollWidth>el.clientWidth+1)
+            .map(el=>[el.id||el.className,el.scrollWidth,el.clientWidth])""",selector)
+        assert not bad,bad
+
+    page.set_viewport_size({"width":420,"height":700})
+    api.set_theme("light")
+    cold_load()
+    card_height = loc("#items .card").first.bounding_box()["height"]
+    settings()
+    assert loc("#palette-options button").count()==6 and loc("#opacity-note").is_hidden()
+    assert loc(".appearance-body").evaluate("e=>e.scrollHeight===e.clientHeight")
+    demo("01-appearance-dialog")
+    for mode in ["dark","light"]:
+        click("#appearance-modes [data-mode="+mode+"]")
+        assert loc("#modes [aria-pressed=true]").get_attribute("data-mode")==mode
+        for palette in palettes:
+            click("[data-swatch="+palette+"]")
+            assert ev("document.documentElement.dataset.palette")==palette
+            assert ev("""[...document.querySelectorAll('.landscape [data-scene]')]
+                .filter(el=>getComputedStyle(el).display!=='none').map(el=>el.dataset.scene)""")==[palette]
+            assert ev("getComputedStyle(document.querySelector('.landscape')).pointerEvents")== "none"
+            assert api.get_appearance()["palette"]==palette
+            assert ev("getComputedStyle(document.documentElement).getPropertyValue('--base').trim().toUpperCase()")==window_color(mode,palette)
+    key("Escape")
+    click("#data-menu")
+    click("#modes [data-mode=system]")
+    page.emulate_media(color_scheme="dark")
+    wait(270)
+    assert ev("document.documentElement.dataset.appearance")=="dark"
+    assert loc("#appearance-modes [aria-pressed=true]").get_attribute("data-mode")=="system"
+    page.emulate_media(color_scheme="light")
+    wait(270)
+    assert ev("document.documentElement.dataset.appearance")=="light"
+    if not loc("#data-panel").is_visible():
+        click("#data-menu")
+    click("#appearance-open")
+    assert guards[-1][1]
+    print("PASS six SVG landscapes in both modes, dialog guard, menu sync and OS updates")
+
+    slider = loc("#opacity-range")
+    slider.evaluate("e=>{for(const n of [88,80,78]){e.value=n;e.dispatchEvent(new Event('input'))}}")
+    wait(110)
+    assert previews[-1]==78 and api.get_appearance()["opacity"]==100
+    assert loc("#opacity-value").inner_text()=="78%"
+    slider.dispatch_event("change")
+    wait(150)
+    assert api.get_appearance()["opacity"]==78
+    slider.focus()
+    key("ArrowRight")
+    wait(140)
+    assert api.get_appearance()["opacity"]==79
+    click("[data-swatch=jade]")
+    click("#appearance-dialog [data-density=compact]")
+    sizes_px = []
+    for size in ["small","standard","large"]:
+        click("#appearance-dialog [data-font-size="+size+"]")
+        sizes_px.append(loc("#items .content").first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)"))
+    assert sizes_px[0]<sizes_px[1]<sizes_px[2],sizes_px
+    for pref in ["show_landscape","show_time","show_gestures","animations"]:
+        click("[data-pref="+pref+"]")
+    assert guards[-1][2] and ev("Appearance.reduced()")
+    click("#appearance-close")
+    page.reload()
+    loc("#quick-input:enabled").wait_for()
+    assert ev("document.documentElement.dataset.palette")=="jade"
+    assert loc("#items .card").first.bounding_box()["height"]<card_height
+    assert loc(".landscape").is_hidden() and loc("#items time:visible").count()==0
+    assert loc(".due-badge:visible").count()==2 and loc(".step-badge:visible b").inner_text()=="2/3"
+    assert loc(".has-note:visible").count()==1 and loc("#gesture-hint").is_hidden()
+    assert ev("Appearance.reduced() && getComputedStyle(document.querySelector('.face')).transitionDuration==='0s'")
+    click("#items .circle")
+    loc("#undo").wait_for()
+    click("#undo")
+    page.wait_for_function("document.querySelectorAll('#items .card').length===5")
+    assert loc("#gesture-hint").is_hidden()
+    print("PASS opacity preview vs commit, keyboard range, compact cards, type, switches and undo")
+
+    page.set_viewport_size({"width":320,"height":420})
+    for theme in ["dark","light"]:
+        settings()
+        click("#appearance-modes [data-mode="+theme+"]")
+        fits("html,#app,#appearance-dialog,.appearance-body,#palette-options,.segments,.opacity-row")
+        key("Escape")
+        click("#items .card summary")
+        fits("html,#app,#items,.face,.edit-tools,.checklist,.step-row,.categories,#feed")
+        for field_class,px in [(".step-text",15),(".title-input",17),(".editor",15)]:
+            assert loc(field_class).first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)")==px
+        click(".collapse")
+        click("#manage-categories")
+        fits("html,#categories-dialog,#new-category,#custom-categories,#category-icons,.order-caption")
+        key("Escape")
+    settings()
+    for pref in ["show_landscape","show_time","show_gestures","animations"]:
+        click("[data-pref="+pref+"]")
+    page.emulate_media(reduced_motion="reduce")
+    wait(100)
+    assert ev("Appearance.reduced()") and guards[-1][2]
+    page.emulate_media(reduced_motion="no-preference")
+    wait(100)
+    assert not ev("Appearance.reduced()")
+    click("#appearance-close")
+    has_desktop = False
+    cold_load()
+    settings()
+    assert loc("#opacity-note").is_visible()
+    before = len(previews)
+    slider.focus()
+    key("ArrowLeft")
+    wait(160)
+    assert len(previews)==before and api.get_appearance()["opacity"]==78
+    click("#appearance-close")
+    has_desktop = True
+    print("PASS 320x420 large type in both modes, reduced motion and desktop-free fallback")
+
+    api.set_appearance("density","comfortable")
+    api.set_appearance("font_size","standard")
+    api.set_appearance("opacity",100)
+    if preview:
+        # 用六张真实浏览器截屏组成一张对照图。
+        page.set_viewport_size({"width":384,"height":648})
+        captures = []
+        for palette,label in palettes.items():
+            dark = palette in ("moonlight","graphite")
+            api.set_theme("dark" if dark else "light")
+            api.set_appearance("palette",palette)
+            cold_load()
+            mouse.move(1,1)
+            ev("document.activeElement.blur()")
+            wait(220)
+            png = base64.b64encode(page.screenshot()).decode("ascii")
+            captures.append('<article><h2>'+label+' <span>'+("深色" if dark else "浅色")+
+                '</span></h2><img width="384" height="648" src="data:image/png;base64,'+png+'"></article>')
+        sheet = b.new_page(viewport={"width":1260,"height":1460},device_scale_factor=1.5)
+        sheet.set_content("""<!doctype html><meta charset=utf-8><style>
+            body{margin:0;background:#edf0f6;display:grid;grid-template-columns:repeat(3,384px);
+                padding:28px 34px;gap:27px 20px;font-family:'Microsoft YaHei UI',sans-serif}
+            h2{font-size:17px;color:#323955;margin:0 0 12px 5px;line-height:26px;font-weight:600}
+            span{font-weight:400;font-size:13px;color:#68718b;margin-left:6px}
+            img{display:block;border-radius:19px;box-shadow:0 5px 17px #25345618}
+            </style>"""+"".join(captures))
+        sheet.evaluate("Promise.all([...document.images].map(i=>i.decode()))")
+        sheet.screenshot(path=str(Path(preview)/"02-themes-showcase.png"))
+        sheet.close()
+
+    api.set_appearance("palette","sky")
+    api.set_theme("light")
+    extra = api.add_category("科研","book","mint")
+    page.set_viewport_size({"width":418,"height":826})
+    cold_load()
+    def order(ids):
+        for selector in ["#category-list .chip","#custom-categories li"]:
+            assert loc(selector).evaluate_all("els=>els.map(e=>+e.dataset.id)")==ids,selector
+        assert [r["id"] for r in api.get_view()["categories"]]==ids
+    click("#items .card summary")
+    loc(".step-new").first.fill("准备面试后的提问")
+    click("#manage-categories")
+    grips = loc("#custom-categories .category-grip")
+    assert grips.count()==5 and loc("#custom-categories li small").count()==4
+    assert loc("#custom-categories .edit-category").count()==1
+    assert loc("#custom-categories [data-action=delete-category]").count()==1
+    order([1,2,3,4,extra])
+    grips.nth(1).focus()
+    key("Alt+ArrowUp")
+    wait(260)
+    order([2,1,3,4,extra])
+    assert grips.first.evaluate("e=>e===document.activeElement")
+    key("Alt+ArrowDown")
+    wait(260)
+    order([1,2,3,4,extra])
+    grips.nth(2).focus()
+    key("Alt+ArrowUp")
+    wait(260)
+    order([1,3,2,4,extra])
+    key("Escape")
+    assert loc(".step-new").first.input_value()=="准备面试后的提问"
+    click(".collapse")
+    click("#manage-categories")
+    def drag_category(first,last):
+        a,z = [grips.nth(i).bounding_box() for i in (first,last)]
+        mouse.move(a["x"]+10,a["y"]+16)
+        mouse.down()
+        mouse.move(z["x"]+10,z["y"]+(9 if last<first else 23),steps=10)
+        wait(180)
+        assert loc("#custom-categories.category-dragging .category-floating").count()==1
+    drag_category(0,2)
+    key("Escape")
+    mouse.up()
+    assert loc("#categories-dialog").is_visible()
+    order([1,3,2,4,extra])
+    drag_category(4,1)
+    if preview:
+        page.screenshot(path=str(Path(preview)/"03-category-reorder.png"))
+    mouse.up()
+    wait(280)
+    order([1,extra,3,2,4])
+    key("Escape")
+    cold_load()
+    click("#manage-categories")
+    order([1,extra,3,2,4])
+    page.set_viewport_size({"width":320,"height":420})
+    fits("#categories-dialog,#custom-categories,#custom-categories li")
+    click("#custom-categories .edit-category")
+    assert loc("#custom-categories").is_hidden()
+    click("#cancel-edit")
+    assert loc("#custom-categories").is_visible()
+    assert not errors,errors
+    print("PASS built-in and custom category drag, Esc cancel, keyboard order, chips and reload")
 
     b.close()
 tmp.cleanup()

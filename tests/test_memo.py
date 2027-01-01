@@ -126,6 +126,146 @@ class MemoTests(unittest.TestCase):
                 self.assertIn("托盘图标", d.tray.BalloonTipText)
                 (self.folder / "onboarding.json").unlink()
 
+    def test_appearance_roundtrip_merge_and_independence(self):
+        from backend.preferences import read_appearance, write_appearance, read_theme, write_theme, DEFAULTS
+        path = self.folder / "appearance.json"
+        path.write_text('{"theme":"dark","other":{"keep":7}}',encoding="utf8")
+        self.assertEqual(read_appearance(self.folder),dict(DEFAULTS,theme="dark"))
+        for name in ("desktop.json","onboarding.json"):
+            (self.folder / name).write_bytes(b'{"old":1}')
+        before = self.path.read_bytes()
+        custom = dict(theme="dark",palette="moonlight",opacity=76,density="compact",font_size="large",
+                      show_landscape=False,show_time=False,show_gestures=False,animations=False)
+        write_appearance(self.folder,custom)
+        self.assertEqual(self.api.get_appearance(),custom)
+        self.assertEqual(write_theme(self.folder,"light"),"light")
+        self.assertEqual(read_theme(self.folder),"light")
+        self.assertEqual(read_appearance(self.folder),dict(custom,theme="light"))
+        self.assertEqual(json.loads(path.read_text())["other"],{"keep":7})
+        for name in ("desktop.json","onboarding.json"):
+            self.assertEqual((self.folder/name).read_bytes(),b'{"old":1}')
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(snapshot(self.db)["schema_version"],3)
+
+    def test_appearance_invalid_fallback(self):
+        from backend.preferences import DEFAULTS, read_appearance
+        file = self.folder / "appearance.json"
+        self.assertEqual(read_appearance(self.folder),DEFAULTS)
+        for data in [b"{",b"[]",b"null",b"\xff"]:
+            file.write_bytes(data)
+            self.assertEqual(read_appearance(self.folder),DEFAULTS)
+        for opacity in [10,200,64,101,False,True,"77",77.8,None]:
+            bad = dict(theme="auto",palette=["bad"],opacity=opacity,density=None,font_size=22,
+                       show_landscape=1,show_time="false",show_gestures=[],animations=None)
+            file.write_text(json.dumps(bad))
+            self.assertEqual(read_appearance(self.folder),DEFAULTS)
+            with self.assertRaises(ValueError):
+                self.api.set_appearance("opacity",opacity)
+        file.write_text('{"theme":"dark","palette":"missing","opacity":65}')
+        self.assertEqual(read_appearance(self.folder),dict(DEFAULTS,theme="dark",opacity=65))
+
+    def test_appearance_atomic_failure_and_recovery(self):
+        from backend.preferences import read_appearance
+        self.api.set_appearance("palette","sunset")
+        before = (self.folder/"appearance.json").read_bytes()
+        for operation in ("os.replace","os.fsync"):
+            with patch("backend.preferences."+operation,side_effect=OSError), self.assertRaises(OSError):
+                self.api.set_theme("dark")
+            self.assertEqual((self.folder/"appearance.json").read_bytes(),before)
+            self.assertFalse(list(self.folder.glob("appearance-*.tmp")))
+        self.assertIsNone(self.api.preview_opacity(78))
+        self.api.set_appearance("opacity",78)
+        self.assertEqual(read_appearance(self.folder)["palette"],"sunset")
+
+    def test_palette_startup_colors(self):
+        from backend.preferences import window_color
+        palettes = ("mist","jade","sky","sunset","moonlight","graphite")
+        colors = set()
+        css = (Path(__file__).resolve().parents[1]/"frontend")
+        styles = (css/"style.css").read_text(encoding="utf8")+(css/"appearance.css").read_text(encoding="utf8")
+        for p in palettes:
+            for mode in ("light","dark"):
+                color = window_color(mode,p)
+                self.assertRegex(color,r"^#[0-9A-Fa-f]{6}$")
+                self.assertIn(color.lower(),styles.lower())
+                colors.add(color)
+        self.assertEqual(len(colors),12)
+        self.assertEqual(window_color("dark","invalid"),window_color("dark"))
+
+    def test_desktop_opacity_and_trigger_strip(self):
+        from backend.preferences import write_appearance,read_appearance
+        write_appearance(self.folder,{"opacity":82})
+        d,pos = self._edge_desktop()
+        self.assertEqual(d.opacity,82)
+        for requested,expected in [(45,.65),(160,1.0),(True,1.0),("67",1.0),(71,.71)]:
+            self.api.preview_opacity(requested)
+            self.assertAlmostEqual(d.form.Opacity,expected)
+        self.assertEqual(read_appearance(self.folder)["opacity"],82)
+        for side in (-1,1):
+            d.edge = side
+            d.slide(side*(d.normal[2]-6))
+            self.assertEqual(d.form.Opacity,1.0)
+            self.api.set_appearance("opacity",73)
+            self.assertEqual(d.form.Opacity,1.0)
+            d.expand()
+            self.assertEqual(d.form.Opacity,.73)
+        self.assertEqual(read_appearance(self.folder)["opacity"],73)
+
+    def test_tray_wake_applies_opacity_before_show(self):
+        from backend.preferences import write_appearance
+        write_appearance(self.folder, {"opacity": 77})
+        d, _ = self._edge_desktop(start_hidden=True)
+        f = d.form
+        f.Visible, f.Opacity = False, 1.0
+        f.Show = Mock(side_effect=lambda: self.assertAlmostEqual(f.Opacity, .77))
+        f.BringToFront, f.Activate, f.Handle, f.webview = Mock(), Mock(), Mock(), Mock()
+        with patch.dict(sys.modules, {"backend.windows": Mock()}):
+            d.show()
+        f.Show.assert_called_once()
+        self.assertFalse(d._silent_start)
+        self.assertAlmostEqual(f.Opacity, .77)
+
+    def test_category_order_persistent_and_snapshot(self):
+        from backend.restore import validate,replace_snapshot
+        extra = self.api.add_category("读书")
+        i = self.api.add_item(1,"不改归属")
+        self.api.add_step(i,"笔记")
+        self.api.set_focus(i,True)
+        before = snapshot(self.db)
+        order = [extra,3,1,4,2]
+        self.api.reorder_categories(order)
+        again = MemoAPI(Database(self.path))
+        rows = again.get_view()["categories"]
+        self.assertEqual([r["id"] for r in rows],order)
+        self.assertEqual([r["sort_order"] for r in rows],list(range(5)))
+        data = snapshot(self.db)
+        self.assertEqual(before["items"],data["items"])
+        self.assertEqual({c["id"]:c["system_key"] for c in before["categories"]},
+                         {c["id"]:c["system_key"] for c in data["categories"]})
+        self.api.reorder_categories([1,2,3,4,extra])
+        replace_snapshot(self.db,validate(json.loads(json.dumps(data))))
+        new = again.add_category("末尾")
+        self.assertEqual([r["id"] for r in again.get_view()["categories"]],order+[new])
+        self.assertEqual(again.get_view(today=True)["groups"]["focus"][0]["category_id"],1)
+
+    def test_category_order_stale_or_invalid_no_write(self):
+        self.api.add_item(4,"保留")
+        self.api.add_category("新分类")
+        before=snapshot(self.db)
+        for ids in (None,[],(),{},[1,2,3,4],[1,2,3,4,4],[1,2,3,4,90],
+                    [True,2,3,4,5],[1,2,3,4,5.0],[1,2,3,4,"5"],[1,2,3,4,[]]):
+            with self.subTest(ids=ids),self.assertRaises(ValueError):
+                self.api.reorder_categories(ids)
+            after=snapshot(self.db)
+            for field in ("items","categories"):
+                self.assertEqual(after[field],before[field])
+        with self.db.connect(write=True) as db:
+            db.execute("""CREATE TRIGGER stop_order BEFORE UPDATE OF sort_order ON categories
+                          WHEN NEW.id=3 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.api.reorder_categories([5,4,3,2,1])
+        self.assertEqual(snapshot(self.db)["categories"],before["categories"])
+
     def test_steps_crud_and_order_timestamp(self):
         i = self.api.add_item(1, "准备面试")
         a = self.api.add_step(i, " 改 PPT ")["steps"][0]["id"]

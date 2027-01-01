@@ -1,6 +1,32 @@
-# MemoFlow v0.8.0
+# MemoFlow v0.8.5
 
 MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句话即可分类、设定截止日并推荐图标。每天可以从各个分类中选出三件专注事项。界面、图标和数据都在本机，无须联网或登录。运行需要 Microsoft Edge WebView2 Runtime，支持跟随系统、浅色与深色模式。
+
+## 外观与显示
+
+点标题栏的「⋯」可以快速切换「跟随系统 / 浅色 / 深色」。进入「外观与显示」后，点击预览卡即可更换主题。两处的明暗选择同步生效，每套主题都能切到浅色或深色。
+
+| 主题 | 顶部风景 | 主题 | 顶部风景 |
+| --- | --- | --- | --- |
+| 晨雾紫（默认） | 暖粉日出与紫色山脊 | 青屿绿 | 松林与青山 |
+| 晴空蓝 | 云层与纸飞机 | 落日橙 | 山谷与晚霞 |
+| 月夜蓝 | 弯月与星空 | 墨石灰 | 石墨色几何山峦 |
+
+- 窗口透明度默认 100%，最低 65%，每格 1%。在 Windows 桌面版拖动时实时预览，松手保存。贴边收起后，露出的 6px 触发边保持完全不透明，展开后恢复个人设置。
+- 卡片间距可选舒适或紧凑。正文、备注和步骤支持小、标准、大三档字号。
+- 可分别关闭顶部风景、创建时间、底部手势提示和界面动画。截止日、步骤进度、备注摘要和 8 秒撤回仍可使用。「已完成」中的时间是完成时间。系统要求减少动态效果时，应用优先遵循系统设置。
+
+配色、头图和预览都保存在本机。界面与原生窗口启动时共用同一份外观配置。旧版只记录明暗模式的 `appearance.json` 可直接使用，缺失或无效的字段按默认值读取。保存时通过同目录临时文件、同步到磁盘与原子替换更新，独立于 `desktop.json`、`onboarding.json` 和备忘数据库。
+
+[外观与显示](docs/previews/v0.8.5/01-appearance-dialog.png) · [六套主题实景](docs/previews/v0.8.5/02-themes-showcase.png)
+
+## 调整分类顺序
+
+点分类栏右侧「＋」，拖动分类名称左侧的六点手柄，松手后顶部分类栏立即同步。也可聚焦手柄后按 Alt + ↑ / ↓。拖动中按 Esc 或切换窗口即可放弃这次调整。
+
+内置分类参与排序，保留名称和标识。自定义分类可以编辑和删除，新建时追加在最后。没有手动排序时沿用「闪念 → 正事 → 生活 → 以后再说 → 自定义分类」。排序只更新 `categories.sort_order`，保持备忘归属和编辑时间，导出 JSON 再导入可恢复顺序。
+
+[分类排序](docs/previews/v0.8.5/03-category-reorder.png)
 
 ## 卡片内清单
 
@@ -170,11 +196,11 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 1. 先退出旧版。各版本共用 `%LOCALAPPDATA%\MemoFlow\memo_flow.db`，不要同时运行。
 
-2. v0.8.0 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
+2. v0.8.5 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
 
 3. 若需回到旧版，退出两个程序，先将整个数据目录复制到安全位置。另建空的 MemoFlow 数据目录，放入升级前的备份副本，改名为 `memo_flow.db` 后启动旧版。备份只包含升级前的数据。
 
-4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.8.0（不含），涵盖 0.3.x、0.4.0、0.5.x、0.6.0、0.7.0、0.7.1 和 0.7.2。检测到同系列 0.8.0 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
+4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.8.5（不含），涵盖 v0.8.0 及此前的同系列安装。检测到同系列 0.8.5 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
 
 ## 交互
 
@@ -219,7 +245,7 @@ powershell.exe -NoProfile -File .\packaging\build-release.ps1 -Python .\.venv\Sc
 使用同一 EXE 构建 MSI。
 
 ```powershell
-powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.8.0-Setup-x64.msi
+powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.8.5-Setup-x64.msi
 ```
 
 构建 MSI 使用 Windows 自带的 makecab 和 Windows Installer。脚本不会覆盖已有安装包，重复构建请换一个新的输出路径。版本资源与 MSI 产品版本分别维护在 packaging/version.txt 和 packaging/build-msi.ps1 中。
@@ -240,7 +266,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ### 版本与回归范围
 
 - 数据库保持 user_version = 3。测试覆盖首次启动、空库升级、恢复后去重、原子写入失败、静默启动、托盘提醒与热键冲突，并保留原有日期、排序、备份及贴边测试。
-- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{C320BA47-6186-4B81-BBA1-80DDB19FCE58}`。MF_OLD 识别 [0.0.0, 0.8.0)，MF_NEW 识别 0.8.0 及更新版本。
+- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{5B0AECF4-0144-48B1-BED9-F14B01125B49}`。MF_OLD 识别 [0.0.0, 0.8.5)，MF_NEW 识别 0.8.5 及更新版本（属性 258）。
 
 ### 复跑浏览器测试
 
@@ -249,7 +275,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ```powershell
 .\.venv\Scripts\python.exe -m pip install playwright
 .\.venv\Scripts\python.exe -m playwright install chromium
-$env:MEMOFLOW_STEPS_SHOTS = "docs\previews\v0.8.0"
+$env:MEMOFLOW_APPEARANCE_SHOTS = "docs\previews\v0.8.5"
 .\.venv\Scripts\python.exe tests\desktop_ui.py
 ```
 
@@ -274,7 +300,9 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 
 准备一条置顶、三条普通备忘。轻点正文和卡片内边距，确认都能展开。立即左右滑，确认管理与完成仍可用。按住普通卡片右上留白，等描边出现后拖到置顶卡片上，松手后应只到普通区第一位。按住后原地松手应保持收起，下一次点击正常。按住唯一的置顶卡片应不浮起。展开后分别编辑标题和备注，点击内边距，确认已保存并收起。
 
-- `tests/test_memo.py` 共 68 项。临时库覆盖清单操作、并发写入、非法顺序拦截、专注与撤回、Markdown 导出、JSON 往返、迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
+- `tests/desktop_ui.py` 共 31 组。覆盖六套主题与深浅切换、滑块预览与保存、显示开关、320×420 大字号、分类手柄与键盘排序，并复测原有交互。
+
+- `tests/test_memo.py` 共 76 项。临时库覆盖外观偏好兼容与写入失败、启动底色、透明度与贴边、分类排序与快照往返、清单操作、并发写入、非法顺序拦截、专注与撤回、Markdown 导出、JSON 往返、迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
 
 - 在编辑标题时选中文字、拖动和横向滚动。确认卡片保持原位，输入法确认候选词后继续输入。归档后检查只读状态。
 
@@ -316,7 +344,9 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 
 - frontend/index.html、style.css 定义窗口、山景、卡片与浮层，memo.ico 为应用图标。
 
-- frontend/appearance.js 在首次绘制前设置外观，监听系统主题切换。
+- frontend/appearance.js 在首次绘制前设置外观，监听系统明暗及减少动态效果偏好，管理窗口预览和设置写入队列。
+- frontend/appearance.css 定义主题、字号、密度和外观面板，复用 index.html 里的本地 SVG 风景。
+- frontend/row-drag.js 为分类和步骤共用拖动、边缘滚动与取消逻辑。
 
 - frontend/editing.js 管理标题编辑、输入法状态和移动目标面板。
 

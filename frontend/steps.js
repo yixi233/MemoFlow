@@ -5,7 +5,8 @@ function bindSteps({list, feed, api, enqueue, flush, updateDate, message, comple
   const $ = (q, root) => root.querySelector(q);
   const clone = q => document.querySelector(q).content.firstElementChild.cloneNode(true);
   const edits = new Map(), composing = new WeakSet(), drafts = new Map();
-  let dragging = null, writes = 0;
+  let writes = 0;
+  const drag = bindRowDrag(feed,'step',guard);
 
   async function flushEdits() {
     while (edits.size) {
@@ -118,7 +119,7 @@ function bindSteps({list, feed, api, enqueue, flush, updateDate, message, comple
     function apply(result, action) {
       const wasIncomplete = steps.some(s=>!s.done);
       const leaving = action === 'delete_step' && !result.steps.length && details.open &&
-        !matchMedia('(prefers-reduced-motion: reduce)').matches ? box.offsetHeight : 0;
+        !Appearance.reduced() ? box.offsetHeight : 0;
       steps = result.steps;
       card.dataset.updated = Date.parse(result.updated_at);
       updateDate(card);
@@ -192,15 +193,15 @@ function bindSteps({list, feed, api, enqueue, flush, updateDate, message, comple
         if (!e.altKey || !['ArrowUp','ArrowDown'].includes(e.key)) return;
         e.preventDefault();
         e.stopPropagation();
-        if (locked() || dragging) return;
+        if (locked() || drag.active()) return;
         const to = steps.findIndex(s=>s.id===key) + (e.key==='ArrowUp' ? -1 : 1);
         if (to >= 0 && to < steps.length) reorder(key,to,grip);
       };
       grip.onpointerdown = e => {
-        if (e.button || !e.isPrimary || locked() || dragging || writes) return;
+        if (e.button || !e.isPrimary || locked() || drag.active() || writes) return;
         e.preventDefault();
         grip.focus({preventScroll:true});
-        startDrag(e,rows,row,grip,to=>reorder(key,to,grip));
+        drag.start(e,rows,row,grip,to=>reorder(key,to,grip));
       };
       return row;
     }
@@ -239,69 +240,6 @@ function bindSteps({list, feed, api, enqueue, flush, updateDate, message, comple
     if (!e.repeat && !locked()) (e.key==='Enter' ? enter : escape)();
   }
 
-  // 拖动只平移行，不移动持有指针捕获的节点。松手后一次性提交整个顺序。
-  function startDrag(e, rows, row, grip, commit) {
-    const items = Array.from(rows.children);
-    const from = items.indexOf(row);
-    const offsets = items.map(el=>el.offsetTop);
-    const height = row.offsetHeight;
-    const start = e.clientY, scroll = feed.scrollTop;
-    const pointer = e.pointerId;
-    let to = from, y = start, frame;
-    const events = new AbortController();
-    const listen = (node, event, fn) => node.addEventListener(event,fn,
-      {capture:true, signal:events.signal});
-    function move() {
-      const delta = y - start + feed.scrollTop - scroll;
-      const center = offsets[from] + height/2 + delta;
-      to = from;
-      while (to > 0 && center < offsets[to-1]+items[to-1].offsetHeight/2) to--;
-      while (to < items.length-1 && center > offsets[to+1]+items[to+1].offsetHeight/2) to++;
-      items.forEach((el,i)=>{
-        const shift = i === from ? delta : i >= to && i < from ? height :
-          i <= to && i > from ? -height : 0;
-        el.style.transform = 'translateY(' + shift + 'px)';
-      });
-    }
-    function tick() {
-      const rect = feed.getBoundingClientRect();
-      const speed = y < rect.top + 24 ? -7 : y > rect.bottom - 24 ? 7 : 0;
-      if (speed) { feed.scrollTop += speed; move(); }
-      frame = requestAnimationFrame(tick);
-    }
-    function finish(save=false) {
-      events.abort();
-      cancelAnimationFrame(frame);
-      dragging = null;
-      if (grip.hasPointerCapture(pointer)) grip.releasePointerCapture(pointer);
-      rows.classList.remove('step-dragging');
-      row.classList.remove('step-floating');
-      items.forEach(el=>el.style.removeProperty('transform'));
-      if (save && to !== from && row.isConnected) commit(to);
-      guard();
-    }
-    dragging = () => finish();
-    grip.setPointerCapture(pointer);
-    rows.classList.add('step-dragging');
-    row.classList.add('step-floating');
-    guard();
-    listen(window,'pointermove',ev=>{
-      if (ev.pointerId === pointer) { y=ev.clientY; move(); }
-    });
-    listen(window,'pointerup',ev=>{
-      if (ev.pointerId === pointer) { y=ev.clientY; move(); finish(true); }
-    });
-    listen(window,'keydown',ev=>{
-      ev.stopPropagation();
-      ev.preventDefault();
-      if (ev.key === 'Escape') finish();
-    });
-    listen(window,'blur',ev=>{ if (ev.target === window || ev.target === grip) finish(); });
-    listen(window,'resize',dragging);
-    listen(grip,'lostpointercapture',dragging);
-    listen(grip,'pointercancel',dragging);
-    tick();
-  }
-  return {attach,flushEdits, pending:()=>!!(writes || edits.size || dragging),
-    cancelDrag:()=>dragging?.(), reset:()=>drafts.clear()};
+  return {attach,flushEdits, pending:()=>!!(writes || edits.size || drag.active()),
+    cancelDrag:drag.cancel, reset:()=>drafts.clear()};
 }

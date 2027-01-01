@@ -8,7 +8,7 @@ from . import focus, steps
 from .db import utc_now
 from .rhythm import valid_due, completion_stats
 from .exports import export_data
-from .preferences import write_theme
+from .preferences import read_appearance, write_appearance, write_theme
 
 from .restore import ICONS, THEMES, choose_snapshot, replace_snapshot
 
@@ -170,6 +170,30 @@ class MemoAPI:
 
     def set_theme(self, theme):
         return write_theme(self._db.path.parent, theme)
+
+    def get_appearance(self):
+        return read_appearance(self._db.path.parent)
+
+    def preview_opacity(self, percent):
+        d = self._desktop
+        return d.ui(lambda: d.set_opacity(percent)) if d else None
+
+    def set_appearance(self, name, value):
+        if not isinstance(name, str):
+            raise ValueError("外观设置无效")
+        state = write_appearance(self._db.path.parent, {name: value})
+        if name == "opacity":
+            self.preview_opacity(state["opacity"])
+        return state
+
+    def reorder_categories(self, ordered_ids):
+        with self._db.connect(write=True) as db:
+            current = {row[0] for row in db.execute("SELECT id FROM categories")}
+            if (not isinstance(ordered_ids, list) or not ordered_ids
+                    or not all(type(i) is int for i in ordered_ids)
+                    or len(ordered_ids) != len(current) or set(ordered_ids) != current):
+                raise ValueError("分类列表已变化或顺序无效，请刷新后重试")
+            db.executemany("UPDATE categories SET sort_order=? WHERE id=?", enumerate(ordered_ids))
 
     @staticmethod
     def _unique_name(db, name, exclude=None):

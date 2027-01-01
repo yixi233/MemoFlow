@@ -4,7 +4,6 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   const $ = selector => document.querySelector(selector);
   const box = $('#desktop-dialog'), choices = $('#key-choice'), recorder = $('#key-recorder');
   const error = $('#desktop-error'), pin = $('#window-pin');
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let state, last, serial = 0, setting = false, pressed = false, composing = false;
   const switches = [...box.querySelectorAll('[data-setting]')];
 
@@ -113,10 +112,11 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
       $('#quick-input').value.length > 0;
     const protect = !!(editing || composing || pressed || blocked() ||
       $('dialog[open],.popup:not([hidden]),.is-revealed,.is-dragging,.step-dragging,.reordering,.is-leaving,.dragging'));
-    const key = String(protect)+motion.matches;
+    const reduced = Appearance.reduced();
+    const key = String(protect)+reduced;
     if (last === key) return;
     last = key;
-    api().desktop_guard(++serial,protect,motion.matches).catch(() => { last = null; });
+    api().desktop_guard(++serial,protect,reduced).catch(() => { last = null; });
   }
   for (const name of ['focusin','focusout','input','pointerdown','pointerup','pointercancel',
                       'compositionstart','compositionend']) {
@@ -137,7 +137,7 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   document.addEventListener('pointermove',recoverPointer,true);
   document.documentElement.addEventListener('pointerleave',recoverPointer);
   window.addEventListener('blur',()=>{ pressed = false; guard(); });
-  motion.addEventListener('change',guard);
+  document.addEventListener('appearancechange',guard);
   new MutationObserver(guard).observe(document.body,{subtree:true,attributes:true,
     attributeFilter:['open','class','hidden']});
   window.memoDesktop = action => {

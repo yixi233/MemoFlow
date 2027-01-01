@@ -218,6 +218,7 @@
     for (const category of categories) {
       const button = document.createElement('button');
       button.className = 'chip' + (category.system_key === 'later' ? ' quiet' : '');
+      button.classList.toggle('idea', category.system_key === 'idea');
       button.dataset.id = category.id;
       button.dataset.theme = category.theme;
       button.title = category.name + (category.count ? ' · 未完成 ' + category.count + ' 条' : '');
@@ -235,16 +236,25 @@
       label.textContent = category.name;
       button.append(key, label);
       chips.append(button);
-      if (category.system_key === null) {
+      {
         const row = clone('#category-row');
         row.dataset.id = category.id;
         const badge = document.createElement('i');
         badge.dataset.theme = category.theme;
         badge.innerHTML = Icons.draw(category.icon);
-        row.prepend(badge);
+        $(".category-grip",row).after(badge);
         $('span', row).textContent = category.name;
-        $('.edit-category', row).setAttribute('aria-label', '编辑分类 ' + category.name);
-        $('[data-action="delete-category"]', row).setAttribute('aria-label', '删除分类 ' + category.name);
+        $('.category-grip',row).setAttribute('aria-label','调整分类顺序 · '+category.name);
+        if (category.system_key !== null) {
+          $('.edit-category',row).remove();
+          $('[data-action="delete-category"]',row).remove();
+          const label = document.createElement('small');
+          label.textContent = '内置';
+          row.append(label);
+        } else {
+          $('.edit-category', row).setAttribute('aria-label', '编辑分类 ' + category.name);
+          $('[data-action="delete-category"]', row).setAttribute('aria-label', '删除分类 ' + category.name);
+        }
         custom.append(row);
       }
     }
@@ -586,10 +596,11 @@
   });
   $('#custom-categories').onclick = e => {
     const button = e.target.closest('button');
-    if (!button) return;
+    if (!button || button.matches('.category-grip')) return;
     const id = Number(button.closest('li').dataset.id);
     const cat = categoryFor(id);
     if (button.matches('.edit-category')) return categoryForm(cat);
+    if (!button.matches('[data-action=delete-category]') || cat.system_key !== null) return;
     const name = cat.name;
     change(async () => {
       if (!await confirmDelete('删除分类「' + name + '」？', '其中的备忘将移至「以后再说」，完成历史会保留。')) return;
@@ -599,6 +610,24 @@
       manager.close();
     });
   };
+
+  bindCategoryOrder(manager,()=>busy,(ids,moved)=>{
+    change(async()=>{
+      await api.reorder_categories(ids);
+      const scroll = manager.scrollTop;
+      // 仅重绘分类，保留原卡片的展开状态和未提交的新增步骤。
+      const byId = new Map(categories.map(c=>[c.id,c]));
+      categories = ids.map((id,sort_order)=>({...byId.get(id),sort_order}));
+      renderCategories();
+      $('#category-error').hidden = true;
+      if (manager.open) {
+        manager.scrollTop = scroll;
+        const grip = $('#custom-categories [data-id="'+moved+'"] .category-grip');
+        grip.focus({preventScroll:true});
+        grip.scrollIntoView({block:'nearest'});
+      }
+    });
+  });
 
   let chipDrag = null;
   chips.addEventListener('wheel', e => {
@@ -631,7 +660,6 @@
 
 
   $('#data-menu').onclick = () => showPanel(dataPanel,$('#data-menu'));
-  Appearance.bind(mode => api.set_theme(mode), report);
   for (const button of dataPanel.querySelectorAll('[data-export]')) {
     const kind = button.dataset.export;
     button.insertAdjacentHTML('afterbegin',Icons.draw(kind==='folder' ? 'folder' : kind==='json' ? 'code' : 'export'));
@@ -682,7 +710,7 @@
         $('details',card).open = step.expanded;
         feed.scrollTop = step.scroll;
         card.scrollIntoView({block:'nearest'});
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        if (!Appearance.reduced())
           card.animate([{opacity:.5,translate:'0 5px'},{opacity:1,translate:'0 0'}],{duration:190});
       }
     });
@@ -756,7 +784,7 @@
       const card = $('[data-id="' + row.id + '"]',list);
       if (!card) return message('备忘已变化，请重新搜索');
       if (row.note_hit) $('details',card).open = true;
-      const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+      const behavior = Appearance.reduced() ? 'instant' : 'smooth';
       card.scrollIntoView({block:'center',behavior});
       card.classList.add('located');
       setTimeout(()=>card.classList.remove('located'),1800);
@@ -814,11 +842,13 @@
         if (quick) {
           return focusComposer(action === 'idea');
         }
+        await Appearance.flush();
         await api.desktop_finish(action);
       });
     }
   });
 
+  Appearance.bind({api:()=>api,desktop,closePanel,report});
   bindGuide({
     desktop, report, closePanel,
     blocked:()=>!api || busy || ordering.active(),

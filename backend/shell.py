@@ -6,6 +6,7 @@ from pathlib import Path
 from time import monotonic
 
 from .desktop import autostart, clamp, run_command, write_desktop
+from .preferences import read_appearance
 from .onboarding import mark, read_onboarding, tray_tip
 
 
@@ -14,7 +15,7 @@ SNAP_DISTANCE = 16
 
 
 class Desktop:
-    def __init__(self, window, instance, folder, cfg, icon, *, start_hidden=False):
+    def __init__(self, window, instance, folder, cfg, icon, *, start_hidden=False, appearance=None):
         self._silent_start = start_hidden
         self._hint_shown = read_onboarding(folder)["tray_hint_shown"]
         self.window, self.instance = window, instance
@@ -32,6 +33,7 @@ class Desktop:
         self.dialogs = 0
         self.edge = self.normal = self.dirty = self.left = self.changed = None
         self.offset = 0
+        self.opacity = (appearance or read_appearance(folder))["opacity"]
         self._wait_strip_exit = False
         self._sliding = False
         self.error = ""
@@ -77,6 +79,7 @@ class Desktop:
         self.F = Forms
         self.Rect, self.Region = Rectangle, Region
         f = self.form
+        self.set_opacity(self.opacity)
         self.minimum = f.MinimumSize.Width, f.MinimumSize.Height
         self.restore_bounds()
         f.TopMost = self.cfg["on_top"]
@@ -249,6 +252,12 @@ class Desktop:
                 or (self.changed is not None and now - self.changed >= 0.12)):
             self.snap((rect, area))
 
+    def set_opacity(self, percent):
+        """只在窗体线程调用。半隐时仍记住拖动中的新值，展开时恢复。"""
+        self.opacity = max(65, min(100, percent)) if type(percent) is int else 100
+        self.form.Opacity = 1.0 if self.offset else self.opacity / 100.0
+        return self.opacity
+
     def slide(self, offset):
         if self.offset == offset:
             return
@@ -257,7 +266,10 @@ class Desktop:
         # 在相邻显示器交界处裁剪滑出的部分，避免跑到另一块屏幕。
         self._sliding = True
         try:
+            crossed = bool(self.offset) != bool(offset)
             self.offset = offset
+            if crossed and self.opacity != 100:
+                self.set_opacity(self.opacity)
             f.Left = x + offset
             f.Region = (
                 self.Region(self.Rect(max(0, -offset), 0, w - abs(offset), h)) if offset else None
@@ -339,6 +351,9 @@ class Desktop:
         f = self.form
         self.expand()
         if not f.Visible:
+            # pywebview 静默启动在 before_show 之后将 Opacity 复位为 1。
+            # 在第一次及后续托盘唤醒时，先恢复用户值再显示窗口。
+            self.set_opacity(self.opacity)
             f.Show()
         if f.WindowState == self.F.FormWindowState.Minimized:
             f.WindowState = self.F.FormWindowState.Normal

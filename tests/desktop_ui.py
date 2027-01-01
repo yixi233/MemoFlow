@@ -40,10 +40,18 @@ guards = []
 previews = []
 has_desktop = True
 sizes = []
+heights = []
+mini_previews = []
 errors = []
 
 
 def bridge(k, args):
+    if k == "mini_height":
+        heights.append(args)
+        return
+    if k == "preview_mini":
+        mini_previews.append(args[0])
+        return
     if k == "preview_opacity":
         previews.append(args[0])
         return args[0]
@@ -1041,7 +1049,7 @@ with sync_playwright() as p:
         fragment = quote(json.dumps(api.get_appearance(), separators=(",",":")))
         page.goto("about:blank")
         page.goto((root/"index.html").as_uri()+"#"+fragment)
-        loc("#quick-input:enabled").wait_for()
+        loc("#mini" if state["mini_mode"] else "#quick-input:enabled").wait_for()
         wait(260)
         assert ev("document.documentElement.dataset.palette")==api.get_appearance()["palette"]
 
@@ -1258,6 +1266,196 @@ with sync_playwright() as p:
     assert loc("#custom-categories").is_visible()
     assert not errors,errors
     print("PASS built-in and custom category drag, Esc cancel, keyboard order, chips and reload")
+
+    api = MemoAPI(Database(Path(tmp.name)/"mini"/"memo_flow.db"))
+    state.update(DEFAULTS, registered=DEFAULTS["hotkey"], error="")
+    api.set_theme("light")
+    study = api.add_item(2,"整理访谈记录与研究笔记","pen")
+    topic = api.add_item(1,"画出春季旅行的路线图","trip")
+    book = api.add_item(1,"读完《山茶文具店》","book")
+    for label in ("整理录音","标记重点","补充引用"):
+        api.add_step(study,label)
+    for step in api.get_view(2)["items"][0]["steps"][:2]:
+        api.toggle_step(study,step["id"])
+    for item in (study,topic,book):
+        api.set_focus(item,True)
+    api.act(topic,"complete")
+    api.act(study,"pin")
+    preview = os.environ.get("MEMOFLOW_MINI_SHOTS")
+
+    def mini_shot(name):
+        if preview:
+            mouse.move(1,1)
+            wait(300)
+            page.screenshot(path=str(Path(preview)/(name+".png")))
+
+    def fit_mini():
+        wait(230)
+        assert heights and heights[-1][1]==1.5
+        page.set_viewport_size({"width":280,"height":min(460,max(136,heights[-1][0]))})
+        wait(120)
+        fits("html,#app,#mini,#mini-list,.mini-row,#mini-head,#mini-compose")
+
+    page.set_viewport_size({"width":396,"height":652})
+    cold_load()
+    click("#data-menu")
+    click("#desktop-open")
+    mini_shot("03-mini-settings-entry")
+    key("Control+m")
+    assert not state["mini_mode"]
+    loc("#mini-opacity").focus()
+    key("ArrowLeft")
+    wait(180)
+    assert 84 in mini_previews and state["mini_opacity"]==84
+    click("[data-setting=mini_hover_clear]")
+    assert not state["mini_hover_clear"]
+    click("#desktop-close")
+    click("#mini-toggle")
+    fit_mini()
+    assert state["mini_mode"] and loc("#resize-corner").is_hidden() and loc(".titlebar").is_hidden()
+    assert loc("#mini-count").inner_text()=="1/3" and loc(".mini-steps").inner_text()=="2/3"
+    assert loc(".mini-check:disabled").count()==1
+    mini_shot("01-mini-mode")
+    loc("#mini-drag").dblclick()
+    wait(230)
+    assert not state["mini_mode"] and loc(".titlebar").is_visible()
+    key("Control+m")
+    fit_mini()
+    print("PASS mini desktop settings, title button, double click, Ctrl+M, focus and steps")
+
+    click(".mini-check")
+    fit_mini()
+    assert loc("#mini-count").inner_text()=="2/3" and loc("#undo-bar").is_visible()
+    click("#undo")
+    assert loc("#mini-count").inner_text()=="1/3"
+    click(".mini-check")
+    mouse.move(0,0)
+    wait(8250)
+    assert loc("#undo-bar").is_hidden()
+    api.act(study,"restore")
+    for item in (study,topic,book):
+        api.set_focus(item,False)
+    api.set_due_date(study,date.today().isoformat())
+    api.save_title(study,"整理访谈记录与研究笔记，并把整理好的材料发给小组成员")
+    key("Control+m")
+    wait(220)
+    key("Control+m")
+    fit_mini()
+    assert loc("#mini-title").inner_text()=="置顶与今日" and loc(".mini-row").count()==1
+    assert loc(".mini-text").evaluate("e=>e.title===e.textContent && e.scrollWidth>e.clientWidth && getComputedStyle(e).textOverflow==='ellipsis'")
+    print("PASS mini completion, shared undo, eight-second timeout, fallback and ellipsis")
+
+    before = heights[-1][0]
+    ev("window.memoDesktop('quick')")
+    fit_mini()
+    assert heights[-1][0]>before and ev("document.activeElement.id==='mini-input'")
+    loc("#mini-input").fill("#生活 明天取快递")
+    loc("#mini-input").dispatch_event("compositionstart")
+    key("Enter")
+    key("Control+m")
+    assert state["mini_mode"] and not api.get_view(3)["items"]
+    loc("#mini-input").dispatch_event("compositionend")
+    key("Enter")
+    wait(240)
+    item = api.get_view(3)["items"][0]
+    assert item["icon"]=="parcel" and item["due_date"]==(date.today()+timedelta(days=1)).isoformat()
+    assert loc("#mini-title").inner_text()=="今日专注" and loc(".mini-text").inner_text()=="取快递"
+    click("#mini-add")
+    key("Escape")
+    assert loc("#mini-input").is_hidden()
+    click(".mini-text")
+    assert loc(f'#items [data-id="{item["id"]}"] details[open]').count()==1
+    print("PASS mini summon, IME, parsed atomic add, Escape and locate")
+
+    api.save_title(study,"整理访谈记录与研究笔记")
+    api.set_focus(study,True)
+    api.set_focus(book,True)
+    key("Control+m")
+    fit_mini()
+    click("#mini-add")
+    loc("#mini-input").fill("#正事 明天提交项目周报")
+    key("Enter")
+    wait(200)
+    assert loc("#toast").inner_text()=="已记入「正事」" and loc(".mini-row").count()==3
+    for theme in ("light","dark"):
+        api.set_theme(theme)
+        for palette in palettes:
+            api.set_appearance("palette",palette)
+            cold_load()
+            fit_mini()
+            assert loc("#mini").is_visible()
+            click("#mini-add")
+            loc("#mini-input").fill("#正事 明天整理会议纪要")
+            fit_mini()
+            if theme=="dark" and palette=="jade":
+                mini_shot("02-mini-quick-add")
+    ev("window.memoDesktop('idea')")
+    wait(250)
+    assert not state["mini_mode"] and ev("document.activeElement.id==='quick-input'")
+    for i in (item["id"], study, book):
+        api.set_focus(i,False)
+    for i in range(16):
+        api.act(api.add_item(2,"归档第"+str(i+1)+"份纪要"),"pin")
+    ev("window.memoDesktop('mini')")
+    fit_mini()
+    assert heights[-1][0]>460 and loc("#mini-scroll").evaluate("e=>e.scrollHeight>e.clientHeight")
+    click("#mini-add")
+    loc("#mini-input").fill("")
+    click("#mini-drag")
+    assert loc("#mini-add").is_visible()
+    click("#mini-back")
+    assert not state["mini_mode"]
+    assert not errors,errors
+    print("PASS mini full quota, startup, 12 theme variants, DPI callback and tray idea")
+
+    reset_db = Database(Path(tmp.name)/"reset"/"memo_flow.db")
+    api = MemoAPI(reset_db)
+    extra = api.add_category("旅行计划","trip","mint")
+    api.add_item(extra,"预订民宿")
+    api.add_item(1,"整理照片")
+    api.add_step(api.add_item(1,"准备行李"),"带上相机")
+    api.act(api.add_item(2,"旧清单"),"delete")
+    page.set_viewport_size({"width":320,"height":420})
+    cold_load()
+    click("#items .circle")
+    loc("#undo-bar").wait_for()
+    loc("#quick-input").fill("#生活 明天去公园")
+    before = reset_db.path.read_bytes()
+    click("#data-menu")
+    click("#reset-open")
+    assert loc("#import-info strong").inner_text()=="当前本地数据"
+    assert loc("#import-info span").inner_text()=="5 个分类 · 4 条备忘（含最近删除 1 条）"
+    assert ev("document.activeElement.value==='cancel'") and guards[-1][1]
+    assert loc("#confirm-dialog .danger").inner_text()=="备份并初始化"
+    fits("html,#data-panel,#confirm-dialog,#import-info")
+    click("#confirm-dialog [value=cancel]")
+    assert reset_db.path.read_bytes()==before and api._reset_token is None
+    assert not list(reset_db.path.parent.glob("*before-reset*"))
+    assert loc("#quick-input").input_value()=="#生活 明天去公园" and loc("#undo-bar").is_visible()
+    print("PASS reset summary, default cancel, guard and byte-identical database")
+
+    click("#data-menu")
+    click("#trash-open")
+    click("#data-menu")
+    click("#reset-open")
+    click("#confirm-dialog .danger")
+    loc("#toast").wait_for()
+    assert loc("#toast").inner_text()=="数据库已初始化，原数据库已备份"
+    backup = loc("#toast").get_attribute("title")
+    assert backup.startswith("memo_flow-before-reset-") and (reset_db.path.parent/backup).is_file()
+    assert loc("#library").is_hidden() and loc("#undo-bar").is_hidden()
+    assert loc("#category-list .chip").count()==4 and loc(".chip.idea[aria-pressed=true]").count()==1
+    assert loc("#items .card").count()==3 and len(api.get_view(1)["items"])==3
+    assert ev("document.activeElement.id==='quick-input'") and loc("#quick-input").input_value()==""
+    fits("html,#app,#composer,#feed")
+    key("Control+m")
+    fit_mini()
+    assert loc(".mini-row").count()==1 and "取快递" in loc(".mini-text").inner_text()
+    click("#mini-back")
+    page.set_viewport_size({"width":320,"height":420})
+    fits("html,#app,#feed")
+    assert not errors,errors
+    print("PASS reset backup, fresh cards, cleared drafts and history, mini and 320x420")
 
     b.close()
 tmp.cleanup()

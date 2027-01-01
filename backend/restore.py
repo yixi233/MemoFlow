@@ -1,5 +1,6 @@
 """只接受系统选择的文件。验证和预览均不打开目标数据库。"""
 import json
+from contextlib import closing
 import sqlite3
 import re
 from datetime import datetime
@@ -7,6 +8,8 @@ from pathlib import Path
 
 import webview
 
+from .db import DEFAULTS as SYSTEM_CATEGORIES
+from .onboarding import insert_starters, mark
 from .rhythm import valid_due
 
 ICONS = set("bulb pen book photo star case code calendar alert receipt cart parcel home tools meal chat coffee gift game trip tag clock".split())
@@ -152,27 +155,61 @@ def insert_rows(db, table, fields, rows):
     db.executemany(f"INSERT INTO {table} ({keys}) VALUES ({values})", rows)
 
 
-def replace_snapshot(database, snapshot):
-    categories, items = snapshot
+def _verified_backup(database, reason):
+    # 写连接已持有 BEGIN IMMEDIATE。单独打开只读连接，避免对写事务本身执行 backup。
+    def readonly(path):
+        return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+
     try:
-        # 先获取写保留锁，避免其他连接在备份与替换之间写入。
-        # 通过独立只读操作的连接执行在线备份，不能对写事务本身调用 backup。
+        with readonly(database.path) as source:
+            backup = database._backup(source, reason)
+        if not backup or not backup.is_file() or not backup.stat().st_size:
+            raise RuntimeError("未生成有效备份")
+        with readonly(backup) as saved:
+            if saved.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise RuntimeError("备份校验失败")
+        return backup.name
+    except Exception as exc:
+        action = "初始化" if reason == "reset" else "恢复"
+        raise ValueError(f"自动备份或校验失败，已取消{action}。请检查磁盘空间和权限。") from exc
+
+
+def _replace(database, reason, populate):
+    action = "初始化" if reason == "reset" else "恢复"
+    try:
         with database.connect(write=True) as db:
-            try:
-                with database.connect() as source:
-                    backup = database._backup(source, "import")
-                    if not backup or not backup.is_file() or not backup.stat().st_size:
-                        raise RuntimeError("没有生成可用的本地备份")
-            except (sqlite3.Error, RuntimeError, OSError) as exc:
-                raise ValueError("自动备份或校验失败，已取消恢复。请检查磁盘空间和权限。") from exc
+            name = _verified_backup(database, reason)
             db.execute("DELETE FROM items")
             db.execute("DELETE FROM categories")
             db.execute("DELETE FROM sqlite_sequence WHERE name IN ('items','categories')")
-            insert_rows(db, "categories", CATEGORY, categories)
-            insert_rows(db, "items", ITEM, items)
+            populate(db)
             if db.execute("PRAGMA foreign_key_check").fetchone() or db.execute(
                     "PRAGMA quick_check").fetchone()[0] != "ok":
-                raise sqlite3.IntegrityError("恢复校验失败")
-        return backup.name
-    except sqlite3.Error as exc:
-        raise ValueError("无法恢复数据，原有记录已保留。请关闭其他窗口后重试。") from exc
+                raise sqlite3.IntegrityError("写入校验失败")
+            if reason == "reset":
+                mark(database.path.parent, "starter_seeded")
+        return name
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        raise ValueError(f"无法{action}数据，原有记录已保留。请检查数据目录后重试。") from exc
+
+
+def replace_snapshot(database, snapshot):
+    categories, items = snapshot
+
+    def populate(db):
+        insert_rows(db, "categories", CATEGORY, categories)
+        insert_rows(db, "items", ITEM, items)
+
+    return _replace(database, "import", populate)
+
+
+def reset_database(database):
+    def populate(db):
+        db.executemany("""INSERT INTO categories(system_key,name,sort_order,icon,theme)
+                          VALUES (?,?,?,?,?)""",
+                       [(key, name, order, *DEFAULTS[key])
+                        for order, (key, name) in enumerate(SYSTEM_CATEGORIES)])
+        if not insert_starters(db):
+            raise sqlite3.IntegrityError("未能创建初始卡片")
+
+    return _replace(database, "reset", populate)

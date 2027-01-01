@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from time import monotonic
 
-from .desktop import autostart, clamp, run_command, write_desktop
+from .desktop import autostart, clamp, monitor, run_command, write_desktop
 from .preferences import read_appearance
 from .onboarding import mark, read_onboarding, tray_tip
 
@@ -34,6 +34,7 @@ class Desktop:
         self.edge = self.normal = self.dirty = self.left = self.changed = None
         self.offset = 0
         self.opacity = (appearance or read_appearance(folder))["opacity"]
+        self._preview = None
         self._wait_strip_exit = False
         self._sliding = False
         self.error = ""
@@ -74,16 +75,21 @@ class Desktop:
     def _setup(self):
         from .windows import Hotkey
         import System.Windows.Forms as Forms
-        from System.Drawing import Icon, Rectangle, Region
+        from System.Drawing import Icon, Rectangle, Region, Size
 
         self.F = Forms
         self.Rect, self.Region = Rectangle, Region
         f = self.form
-        self.set_opacity(self.opacity)
-        self.minimum = f.MinimumSize.Width, f.MinimumSize.Height
+        self.Size = Size
+        self.full_minimum = self.minimum = f.MinimumSize.Width, f.MinimumSize.Height
+        self.scale = self.minimum[0] / 320
+        self.initial_size = f.Width, f.Height
         self.restore_bounds()
         f.TopMost = self.cfg["on_top"]
         self.menu = Forms.ContextMenuStrip()
+        self.set_opacity(self.opacity)
+        self.mini_item = self.menu.Items.Add("极简模式")
+        self.mini_item.Click += self.toggle_mini
         self.toggle_item = self.menu.Items.Add("显示 / 隐藏窗口")
         self.toggle_item.Click += self.toggle
         self.idea_item = self.menu.Items.Add("新建闪念")
@@ -124,14 +130,87 @@ class Desktop:
 
     def restore_bounds(self):
         c, f = self.cfg, self.form
-        rect = (c["x"], c["y"], c["width"] or f.Width, c["height"] or f.Height)
-        self.normal = clamp(rect, self.areas(), self.minimum)
+        w, h = getattr(self, "initial_size", (f.Width, f.Height))
+        rect = (c["x"], c["y"], c["width"] or w, c["height"] or h)
         f.StartPosition = self.F.FormStartPosition.Manual
-        f.Bounds = self.Rect(*self.normal)
+        self.normal = clamp(rect, self.areas(), self.full_minimum)
+        if c["mini_mode"]:
+            self.place_mini()
+        else:
+            f.Bounds = self.Rect(*self.normal)
+            self.remember()
+
+    def place_mini(self):
+        areas = self.areas()
+        x, y = self.cfg["mini_x"], self.cfg["mini_y"]
+        w, h = round(280*self.scale), round(136*self.scale)
+        if x is None or y is None:
+            # 用完整窗口与各工作区的相交面积决定首次落点。
+            a, b, width, _ = monitor(self.normal, areas)
+            gap = round(20*self.scale)
+            x, y = a + width - w - gap, b + gap
+        area = monitor((x, y, w, h), areas)
+        self.normal = (x, y, w, h)
+        self.fit_mini(136, self.scale, area)
+
+    def fit_mini(self, height, scale, area=None):
+        if not self.cfg["mini_mode"]:
+            return
+        self.scale = scale
+        area = area or monitor(self.normal, self.areas())
+        x, y, old_w, _ = self.normal
+        w = min(round(280*scale), area[2])
+        h = round(max(136, min(460, height))*scale)
+        if self.edge:
+            x = area[0] if self.edge < 0 else area[0]+area[2]-w
+        self.minimum = (w, min(round(136*scale), area[3]))
+        rect = clamp((x, y, w, h), [area], self.minimum)
+        self._sliding = True
+        try:
+            self.form.MinimumSize = self.Size(*self.minimum)
+            if self.offset:
+                self.offset = self.edge * min(w-TRIGGER, round(abs(self.offset)*(w-TRIGGER)/(old_w-TRIGGER)))
+                self.form.Region = self.Region(self.Rect(max(0,-self.offset), 0, w-abs(self.offset), rect[3]))
+            self.normal = rect
+            self.form.Bounds = self.Rect(rect[0]+self.offset, *rect[1:])
+        finally:
+            self._sliding = False
         self.remember()
 
+    def switch_mode(self, mini):
+        if mini == self.cfg["mini_mode"]:
+            return
+        self.expand()
+        self.normal = clamp(self.normal, self.areas(), self.minimum)
+        self.remember()
+        self.edge = None
+        self.cfg["mini_mode"] = mini
+        if mini:
+            self.place_mini()
+        else:
+            self.minimum = self.full_minimum
+            self.restore_full()
+        self.changed = monotonic()
+        self._preview = None
+        self.apply_opacity()
+        self._flush_position(self.changed)
+
+    def restore_full(self):
+        self._sliding = True
+        try:
+            self.form.MinimumSize = self.Size(*self.minimum)
+            self.restore_bounds()
+        finally:
+            self._sliding = False
+
+    def toggle_mini(self, *_):
+        self.show("mini")
+
     def remember(self):
-        self.cfg.update(zip(("x", "y", "width", "height"), self.normal))
+        if self.cfg["mini_mode"]:
+            self.cfg["mini_x"], self.cfg["mini_y"] = self.normal[:2]
+        else:
+            self.cfg.update(zip(("x", "y", "width", "height"), self.normal))
         self.dirty = monotonic() + 0.42
 
     def _hwnd(self):
@@ -166,7 +245,7 @@ class Desktop:
                 and not self.menu.Visible and self.form.Enabled)
 
     def resize(self, width, height):
-        if self.offset or not self.visible():
+        if self.cfg["mini_mode"] or self.offset or not self.visible():
             return
         (x, y, _, _), area = self._geometry()
         self.form.Bounds = self.Rect(*clamp((x, y, width, height), [area], self.minimum))
@@ -255,8 +334,27 @@ class Desktop:
     def set_opacity(self, percent):
         """只在窗体线程调用。半隐时仍记住拖动中的新值，展开时恢复。"""
         self.opacity = max(65, min(100, percent)) if type(percent) is int else 100
-        self.form.Opacity = 1.0 if self.offset else self.opacity / 100.0
+        self.apply_opacity()
         return self.opacity
+
+    def preview_mini(self, percent):
+        self._preview = percent
+        self.apply_opacity()
+
+    def apply_opacity(self):
+        value = self.opacity
+        if self.offset:
+            value = 100
+        elif self.cfg["mini_mode"]:
+            x, y, w, h = self.normal
+            pos = self.F.Cursor.Position
+            hover = self.cfg["mini_hover_clear"] and x <= pos.X < x+w and y <= pos.Y < y+h
+            active = hover or self.guard or self.dialogs or self.menu.Visible or not self.form.Enabled
+            value = 100 if active else self.cfg["mini_opacity"]
+        elif self._preview is not None:
+            value = self._preview
+        if getattr(self.form, "Opacity", None) != value / 100:
+            self.form.Opacity = value / 100
 
     def slide(self, offset):
         if self.offset == offset:
@@ -268,7 +366,7 @@ class Desktop:
         try:
             crossed = bool(self.offset) != bool(offset)
             self.offset = offset
-            if crossed and self.opacity != 100:
+            if crossed:
                 self.set_opacity(self.opacity)
             f.Left = x + offset
             f.Region = (
@@ -303,6 +401,8 @@ class Desktop:
             self._flush_position(now)
         if self.timer.Interval != 100:
             self.timer.Interval = 100
+        if self.cfg["mini_mode"] and f.Visible:
+            self.apply_opacity()
         if (not self.cfg["edge_hide"] or self._sliding or not f.Visible
                 or f.WindowState != self.F.FormWindowState.Normal):
             return
@@ -451,6 +551,7 @@ class Desktop:
             self.error = "无法保存托盘提醒状态，本次运行不再提醒"
 
     def update_start(self, *_):
+        self.mini_item.Checked = self.cfg["mini_mode"]
         try:
             self.start_item.Checked = autostart(self.command)
         except OSError:
@@ -490,10 +591,16 @@ class Desktop:
             if type(value) is not bool or autostart(self.command, value) != value:
                 raise ValueError("开机自启未能保存，请检查当前用户权限")
             self.update_start()
-        elif name in ("edge_hide", "close_to_tray", "on_top", "hotkey"):
+        elif name == "mini_mode" and type(value) is bool:
+            self.switch_mode(value)
+            return self.state()
+        elif name in ("edge_hide", "close_to_tray", "on_top", "hotkey", "mini_opacity", "mini_hover_clear"):
             old = self.cfg[name]
             if name == "hotkey":
                 value = self.keys.change(value)
+            elif name == "mini_opacity":
+                if type(value) is not int or not 65 <= value <= 100:
+                    raise ValueError("透明度无效")
             elif type(value) is not bool:
                 raise ValueError("设置值无效")
             self.cfg[name] = value

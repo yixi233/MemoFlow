@@ -128,7 +128,7 @@
   function confirmDelete(title, detail, action = '删除', plan = null) {
     const ok = $('#confirm-dialog button[value="delete"]');
     ok.textContent = action;
-    ok.className = plan ? 'primary' : 'danger';
+    ok.className = plan && !plan.danger ? 'primary' : 'danger';
     $('#import-info').hidden = !plan;
     if (plan) {
       $('#import-info strong').textContent = plan.name;
@@ -675,6 +675,12 @@
   // 最多 64 步。只对栈顶倒计时，连续操作或撤回后重新计时。
   const stack = [], bar = $('#undo-bar'), duration = 8000;
   let remaining = 0, lastTick = 0, ticker;
+  function record(step) {
+    if (!step.token) return;
+    stack.push(step);
+    if (stack.length > 64) stack.shift();
+    displayUndo();
+  }
   function displayUndo() {
     clearInterval(ticker);
     bar.hidden = !stack.length;
@@ -704,6 +710,7 @@
       const result = await api.undo(step.token);
       stack.pop();
       displayUndo();
+      if (mini.active()) return mini.refresh();
       await render(step.today ? step.category : result.category,step.done,true,step.today);
       const card = $('[data-id="' + result.id + '"]',list);
       if (card) {
@@ -751,11 +758,7 @@
         }
         step.token = target ? await api.move_item(id, target.id) : await api.act(id,action);
         await motion;
-        if (step.token) {
-          stack.push(step);
-          if (stack.length > 64) stack.shift();
-          displayUndo();
-        }
+        record(step);
         const focused = action === 'complete' && selected.has(id);
         await render(current,history,action==='pin');
         if (focused && !today) message('今日专注又完成了一件');
@@ -769,6 +772,17 @@
     },card);
   }
 
+  async function locate(row) {
+    await render(row.category_id, row.status === 'done', true, false);
+    const card = $('[data-id="' + row.id + '"]',list);
+    if (!card) return message('备忘已变化，请重新搜索');
+    if (row.note_hit) $('details',card).open = true;
+    const behavior = Appearance.reduced() ? 'instant' : 'smooth';
+    card.scrollIntoView({block:'center',behavior});
+    card.classList.add('located');
+    setTimeout(()=>card.classList.remove('located'),1800);
+  }
+
   const library = bindLibrary({
     api:()=>api, change, busy:()=>busy || !api, closePanel, resetGestures:gestures.reset,
     confirm:confirmDelete, message, report, refresh:()=>render(),
@@ -779,22 +793,15 @@
       }
       displayUndo();
     },
-    async locate(row) {
-      await render(row.category_id, row.status === 'done', true, false);
-      const card = $('[data-id="' + row.id + '"]',list);
-      if (!card) return message('备忘已变化，请重新搜索');
-      if (row.note_hit) $('details',card).open = true;
-      const behavior = Appearance.reduced() ? 'instant' : 'smooth';
-      card.scrollIntoView({block:'center',behavior});
-      card.classList.add('located');
-      setTimeout(()=>card.classList.remove('located'),1800);
-    },
+    locate,
     async afterImport() {
       stack.length = 0;
       displayUndo();
       list.replaceChildren();
       drafts.clear();
       checklist.reset();
+      mini.reset();
+      showTomorrow = false;
       chosen = '';
       dismissed = false;
       previousDraft = null;
@@ -826,6 +833,8 @@
     blocked:()=>busy || !!popup || ordering.active() || !!drafts.size || checklist.pending(),
     command(action) {
       if (!api) return;
+      if (action === 'mini') return switchMode();
+      if (action === 'idea' && mini.active()) return switchMode(null,true);
       const quick = action === 'quick' || action === 'idea';
       // 关闭前先触发标题和备注的失焦提交，再等待此前排队的写入。
       if (action === 'quit' && confirmBox.open) {
@@ -840,6 +849,7 @@
       enqueue(async () => {
         await flush();
         if (quick) {
+          if (mini.active()) return mini.open();
           return focusComposer(action === 'idea');
         }
         await Appearance.flush();
@@ -848,10 +858,39 @@
     }
   });
 
+  const mini = bindMini({api:()=>api,desktop,change,context:()=>({categories,current}),
+    record,switchMode,message,report});
+
+  function switchMode(row=null,idea=false) {
+    if (!desktop.current() || busy || ordering.active() || desktop.composing() || $('dialog[open]')) return;
+    const enabled = !mini.active();
+    checklist.cancelDrag();
+    document.activeElement?.blur();
+    closePanel();
+    gestures.reset();
+    change(async()=>{
+      await Appearance.flush();
+      if (enabled) await mini.refresh();
+      const next = await api.desktop_option('mini_mode',enabled);
+      if (next.mini_mode !== enabled) throw new Error(next.error || '切换失败');
+      if (library.active()) library.leave();
+      desktop.paint(next);
+      mini.show(enabled);
+      if (!enabled) {
+        if (row) await locate({...row,note_hit:true});
+        else {
+          await render();
+          if (idea) await focusComposer(true);
+        }
+      }
+      if (next.error) message(next.error);
+    });
+  }
+
   Appearance.bind({api:()=>api,desktop,closePanel,report});
   bindGuide({
     desktop, report, closePanel,
-    blocked:()=>!api || busy || ordering.active(),
+    blocked:()=>!api || busy || mini.active() || ordering.active(),
     tryExample(text) {
       gestures.reset();
       change(async () => {
@@ -872,6 +911,12 @@
     const find = e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='f';
     if (find) e.preventDefault();
     if (e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]')) return;
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase()==='m') {
+      e.preventDefault();
+      if (!e.repeat) switchMode();
+      return;
+    }
+    if (mini.active() && (find || e.key==='Escape')) return;
     if (find) { if (!e.repeat) library.search(); return; }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase()==='n') {
       e.preventDefault();
@@ -907,6 +952,8 @@
       const onTop = await api.toggle_on_top();
       $('#window-pin').setAttribute('aria-pressed', String(onTop));
       $('#window-pin').title = onTop ? '取消窗口置顶' : '窗口置顶';
+      $('#mini-pin').title = $('#window-pin').title;
+      $('#mini-pin').setAttribute('aria-pressed',String(onTop));
     } catch (error) { report(error); }
   };
   $('#window-min').onclick = () => window.memoDesktop('minimize');
@@ -920,8 +967,11 @@
       await render(null, false, true);
       input.disabled = false;
       $('#composer button[type="submit"]').disabled = false;
-      input.focus();
       await desktop.start();
+      if (desktop.current()?.mini_mode) {
+        await mini.refresh();
+        mini.show(true);
+      } else input.focus();
     } catch (error) {
       $('#empty h2').textContent = '未能加载备忘';
       $('#empty p').textContent = '请关闭并重新打开程序。';
@@ -929,6 +979,7 @@
     } finally {
       busy = false;
       desktop.guard();
+      desktop.ready();
     }
   }
 
@@ -936,6 +987,10 @@
   function refreshDates() {
     if (!api || !dayKey) return;
     const now = dayPanel.clock();
+    if (mini.active()) {
+      if (mini.date() !== now && !busy) change(mini.refresh);
+      return;
+    }
     if (now !== dayKey) natural.refresh();
     if (dayKey !== now && !busy && !popup && !ordering.active() &&
         !$('dialog[open],.is-dragging,.is-revealed,.editor:focus,.title-input:focus,.checklist:focus-within,.step-dragging')) {

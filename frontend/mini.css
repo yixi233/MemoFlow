@@ -1,0 +1,57 @@
+/* 共享根调色板与底栏，列表独立滚动。 */
+#app.mini > :not(#mini,#bottom,#toast), #app.mini #gesture-hint,
+#app.mini #bottom:has(#undo-bar[hidden]) { display:none !important }
+#app.mini { background:var(--solid); }
+#app.mini #mini { display:flex; flex:1; min-height:0; flex-direction:column }
+#mini-head {
+  display:flex; align-items:center; flex:none; height:45px; padding:0 7px 0 14px;
+  background:linear-gradient(112deg,color-mix(in srgb,var(--sky) 70%,var(--solid)),
+             color-mix(in srgb,var(--haze) 36%,var(--solid)) 93%);
+}
+#mini-head button { color:var(--sub); width:30px; height:30px }
+#mini-drag { gap:8px; cursor:move }
+#mini-drag svg { color:var(--accent); fill:var(--accent); stroke-width:1.4 }
+#mini-title { font-weight:650; letter-spacing:.4px }
+#mini-count,.mini-steps { font:600 11.5px/19px "Segoe UI",sans-serif; font-variant-numeric:tabular-nums;
+  color:var(--accent); background:var(--glass); padding:0 7px; border-radius:10px }
+#mini-pin svg { transform:rotate(35deg); width:16px; height:16px }
+#mini-pin[aria-pressed=true] svg { fill:var(--accent); color:var(--accent) }
+#mini-scroll { min-height:0; flex:1; overflow:auto; scrollbar-width:thin; scrollbar-color:var(--line) transparent }
+#mini-list { padding:5px 9px }
+#mini-list li { display:flex; align-items:center; height:39px; border-radius:9px; padding-right:7px; gap:3px }
+#mini-list li:hover { background:var(--field) }
+.mini-check { width:32px; height:34px; color:var(--ring) }
+.mini-check:hover:enabled { color:var(--accent) }
+.mini-check:disabled { color:var(--success) }
+.mini-check:disabled circle { fill:currentColor }
+.mini-check path { stroke:var(--solid); stroke-width:2.5 }
+.mini-text { display:block; min-width:0; flex:1; white-space:nowrap; overflow:hidden;
+  text-overflow:ellipsis; text-align:left; line-height:32px; font-size:13.5px }
+.mini-check:disabled + .mini-text { text-decoration:line-through; color:var(--muted) }
+.mini-text:hover { color:var(--accent) }
+.mini-steps { background:var(--field); color:var(--sub); font-size:11px }
+#mini-list .mini-info { justify-content:center; color:var(--sub); font-size:12px; padding:0 }
+#mini-compose { margin:0 13px; border-top:1px solid var(--line); flex:none }
+#mini-add { height:41px; width:100%; justify-content:flex-start; padding-left:4px;
+  font-size:13px; gap:7px; color:var(--accent); font-weight:600 }
+#mini-add:hover { color:var(--ink) }
+#mini-field { display:flex; align-items:center; margin:9px 0 11px; padding:3px 4px 3px 10px;
+  border-radius:10px; border:1px solid var(--ring); background:var(--field) }
+#mini-field:focus-within { border-color:var(--accent) }
+#mini-input { flex:1; outline:none; font-size:13px }
+#mini-send { width:29px; height:27px; border-radius:7px; background:var(--brand); color:white }
+#app.mini #bottom { padding:0 10px 8px; height:40px }
+#app.mini #undo-bar { height:32px; border-radius:9px }
+#app.mini #toast { bottom:50px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#desktop-dialog::backdrop { backdrop-filter:none; background:rgb(25 22 52 / 26%) }
+.mini-range { display:grid; grid-template-columns:1fr auto; align-items:center; gap:7px;
+  font-weight:600; padding:13px 1px 0 }
+#mini-value { color:var(--accent); font-variant-numeric:tabular-nums }
+#mini-opacity { grid-column:1/-1; accent-color:var(--brand); margin:0; cursor:pointer }
+@media (max-width:350px) {
+  .titlebar .icon-btn { width:29px }
+}
+@keyframes mini-in { from { opacity:0; translate:0 3px } }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-animations="false"]) :is(#mini,#mini-field,#mini-add) { animation:mini-in .16s ease-out }
+}

@@ -44,6 +44,27 @@ def mark(folder, key):
             tmp.unlink(missing_ok=True)
 
 
+def insert_starters(db):
+    idea = db.execute("SELECT id FROM categories WHERE system_key='idea'").fetchone()
+    if not idea:
+        return False
+    cards = [
+        ("右滑完成，左滑置顶、移动或删除", "bulb",
+         "轻点卡片展开，改标题、写备注或设置截止日。点空白处即可保存并收起。", None),
+        ("按住 0.2 秒，上下拖动排序", "trip", "", None),
+        ("在上方输入 #正事 明天取快递", "parcel", "", local_day().isoformat()),
+    ]
+    now = utc_now()
+    db.executemany(
+        """INSERT INTO items
+           (category_id,content,icon,note,due_date,sort_order,created_at,updated_at)
+           VALUES (?,?,?,?,?,?,?,?)""",
+        [(idea[0], title, icon, note, due, order, now, now)
+         for order, (title, icon, note, due) in enumerate(cards)],
+    )
+    return True
+
+
 def seed_starters(database, *, is_new_db):
     """只有启动入口知道打开数据库前文件是否存在。普通建库和恢复均不调用。"""
     folder = database.path.parent
@@ -53,23 +74,8 @@ def seed_starters(database, *, is_new_db):
         # 已完成和回收站中的记录也算已有数据。
         if db.execute("SELECT 1 FROM items LIMIT 1").fetchone():
             return False
-        idea = db.execute("SELECT id FROM categories WHERE system_key='idea'").fetchone()
-        if not idea:
+        if not insert_starters(db):
             return False
-        cards = [
-            ("右滑完成，左滑置顶、移动或删除", "bulb",
-             "轻点卡片展开，改标题、写备注或设置截止日。点空白处即可保存并收起。", None),
-            ("按住 0.2 秒，上下拖动排序", "trip", "", None),
-            ("在上方输入 #正事 明天取快递", "parcel", "", local_day().isoformat()),
-        ]
-        now = utc_now()
-        db.executemany(
-            """INSERT INTO items
-               (category_id,content,icon,note,due_date,sort_order,created_at,updated_at)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            [(idea[0], title, icon, note, due, order, now, now)
-             for order, (title, icon, note, due) in enumerate(cards)],
-        )
     try:
         mark(folder, "starter_seeded")
     except OSError:

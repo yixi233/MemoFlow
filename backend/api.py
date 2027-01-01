@@ -10,7 +10,7 @@ from .rhythm import valid_due, completion_stats
 from .exports import export_data
 from .preferences import read_appearance, write_appearance, write_theme
 
-from .restore import ICONS, THEMES, choose_snapshot, replace_snapshot
+from .restore import ICONS, THEMES, choose_snapshot, replace_snapshot, reset_database
 
 
 def _icon(value):
@@ -40,6 +40,7 @@ class MemoAPI:
         self._history_lock = Lock()
         self._undo = OrderedDict()
         self._prepared = None
+        self._reset_token = None
 
     def _bind_window(self, window):
         self._window = window
@@ -68,6 +69,16 @@ class MemoAPI:
                     if protected and d.offset:
                         d.expand()
             d.ui(apply)
+
+    def mini_height(self, height, scale):
+        d = self._desktop
+        if d and type(height) is int and type(scale) in (float, int) and 0.5 <= scale <= 8:
+            d.ui(lambda: d.fit_mini(height, scale))
+
+    def preview_mini(self, percent):
+        d = self._desktop
+        if d and (percent is None or type(percent) is int and 65 <= percent <= 100):
+            d.ui(lambda: d.preview_mini(percent))
 
     def desktop_resize(self, width, height):
         d = self._desktop
@@ -163,6 +174,23 @@ class MemoAPI:
             view["stats"] = completion_stats(items)
         return view
 
+    def mini_view(self):
+        with self._db.connect() as db:
+            db.execute("BEGIN")
+            day = focus.local_day().isoformat()
+            slots = focus.selected(db, day)
+            if slots:
+                ids = ",".join("?" for _ in slots)
+                rows = db.execute(f"SELECT * FROM items WHERE id IN ({ids})", tuple(slots))
+                items = sorted(map(steps.card, rows), key=lambda r: (slots[r["id"]], r["id"]))
+            else:
+                rows = db.execute("""SELECT * FROM items WHERE status='active' AND deleted_at IS NULL
+                    AND (is_pinned=1 OR due_date<=?)
+                    ORDER BY CASE WHEN due_date<? THEN 0 WHEN due_date=? THEN 1 ELSE 2 END,
+                             is_pinned DESC, due_date, sort_order, id DESC""", (day, day, day))
+                items = list(map(steps.card, rows))
+            return dict(day=day, focused=bool(slots), items=items)
+
     def completion_stats(self):
         with self._db.connect() as db:
             return completion_stats(db.execute("""
@@ -237,7 +265,7 @@ class MemoAPI:
                 (category_id,))
             db.execute("DELETE FROM categories WHERE id=?", (category_id,))
 
-    def add_item(self, category_id, content, icon="", due_date=None):
+    def add_item(self, category_id, content, icon="", due_date=None, mini=False):
         now = utc_now()
         with self._db.connect(write=True) as db:
             if (type(category_id) is not int or not 0 < category_id <= 2**63-1
@@ -247,10 +275,17 @@ class MemoAPI:
                 raise ValueError("请输入有效的截止日期（YYYY-MM-DD）")
             # 手排后首位可能不为 0。与普通区最小值同序，新增 ID 最大，
             # ORDER BY sort_order, id DESC 保证新卡在普通区首位且不会整数下溢。
-            return db.execute("""INSERT INTO items(category_id,content,icon,due_date,created_at,updated_at,sort_order)
+            item_id = db.execute("""INSERT INTO items(category_id,content,icon,due_date,created_at,updated_at,sort_order)
                 SELECT ?,?,?,?,?,?,COALESCE(MIN(sort_order),0) FROM items
                 WHERE category_id=? AND status='active' AND deleted_at IS NULL AND is_pinned=0""",
                 (category_id, _required(content), _icon(icon), due_date, now, now, category_id)).lastrowid
+
+            if mini is True:
+                join = len(focus.selected(db, focus.local_day().isoformat())) < focus.LIMIT
+                if join:
+                    focus.change(db, item_id, True)
+                return dict(id=item_id, focused=join)
+            return item_id
 
     def reorder_items(self, category_id, ordered_ids):
         """接收当前分类的完整可见顺序。禁止缺项、重复、跨分类或穿越置顶边界。"""
@@ -461,7 +496,31 @@ class MemoAPI:
             _, data = self._prepared
             self._prepared = None
             backup = replace_snapshot(self._db, data)
+            self._reset_token = None
             self._undo.clear()
+            return backup
+
+    def prepare_reset(self):
+        with self._history_lock:
+            with self._db.connect() as db:
+                counts = db.execute("""SELECT (SELECT COUNT(*) FROM categories) AS categories,
+                    COUNT(*) AS items, COUNT(deleted_at) AS deleted FROM items""").fetchone()
+            self._reset_token = token_hex(24)
+            return dict(counts, token=self._reset_token)
+
+    def cancel_reset(self, token):
+        with self._history_lock:
+            if self._reset_token and token == self._reset_token:
+                self._reset_token = None
+
+    def confirm_reset(self, token):
+        with self._history_lock:
+            if not self._reset_token or token != self._reset_token:
+                raise ValueError("初始化确认已失效，请重新打开初始化数据库")
+            self._reset_token = None
+            backup = reset_database(self._db)
+            self._undo.clear()
+            self._prepared = None
             return backup
 
     def export(self, kind):

@@ -26,6 +26,8 @@
   <link rel="stylesheet" href="appearance.css">
   <script defer src="row-drag.js"></script>
   <script defer src="steps.js"></script>
+  <link rel="stylesheet" href="mini.css">
+  <script defer src="mini.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -69,6 +71,24 @@
   </svg>
 
   <main id="app" data-view="active">
+    <section id="mini" hidden aria-label="极简模式">
+      <div id="mini-head">
+        <div class="pywebview-drag-region" id="mini-drag" title="双击返回完整模式">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3Q11 12 19 13Q11 14 10 23Q9 14 1 13Q9 12 10 3M19 1v6m-3-3h6"/></svg>
+          <strong id="mini-title"></strong><span id="mini-count"></span>
+        </div>
+        <button class="icon-btn" id="mini-pin" aria-label="窗口置顶"><svg><use href="#pin"/></svg></button>
+        <button class="icon-btn" id="mini-back" title="返回完整模式（Ctrl + M）" aria-label="返回完整模式"><svg viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></svg></button>
+      </div>
+      <div id="mini-scroll"><ul id="mini-list"></ul></div>
+      <div id="mini-compose">
+        <button id="mini-add"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>快速添加</button>
+        <div id="mini-field" hidden>
+          <input id="mini-input" autocomplete="off" aria-label="极简快速添加" placeholder="试试 #正事 明天交周报">
+          <button id="mini-send" title="记下（Enter）" aria-label="记下"><svg viewBox="0 0 24 24"><path d="M20 5v10H5m5-5-5 5 5 5"/></svg></button>
+        </div>
+      </div>
+    </section>
     <!-- 暮色山谷。装饰层不接收鼠标事件。 -->
     <svg class="landscape" viewBox="0 0 380 206" preserveAspectRatio="none" aria-hidden="true">
       <defs>
@@ -190,6 +210,7 @@
         <span>Memo Flow</span>
       </div>
       <button class="icon-btn" id="data-menu" aria-label="外观、设置与指南" title="外观、设置与指南" aria-expanded="false" aria-controls="data-panel"><svg><use href="#more"/></svg></button>
+      <button class="icon-btn" id="mini-toggle" hidden title="切换极简模式（Ctrl + M）" aria-label="切换极简模式"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="11" y="7" width="8" height="6" rx="1" fill="currentColor"/></svg></button>
       <button class="icon-btn" id="window-pin" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false"><svg><use href="#pin"/></svg></button>
       <span class="divider"></span>
       <button class="icon-btn" id="window-min" title="最小化" aria-label="最小化"><svg><use href="#minus"/></svg></button>
@@ -286,6 +307,7 @@
       <button data-export="md">导出 Markdown</button>
       <button data-export="json">导出 JSON 备份</button>
       <button id="import-open"><svg><use href="#import-icon"/></svg>从 JSON 导入恢复</button>
+      <button id="reset-open"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>初始化数据库</button>
       <button data-export="folder">打开本地数据文件夹</button>
       <button id="quit-app"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></svg>彻底退出</button>
     </section>
@@ -417,11 +439,12 @@
       <section class="guide-card" data-theme="mint">
         <i aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg></i>
         <div><h3>随时呼出，贴边收起</h3>
-          <p>默认点 × 隐入托盘，用全局快捷键呼出或收起。开启贴边后，拖出左右边沿只留 6 像素，移入展开。</p></div>
+          <p>按 Ctrl + M 切换极简悬浮窗，双击标题栏返回。默认点 × 隐入托盘，用全局快捷键呼出或收起。开启贴边后，拖出左右边沿只留 6 像素，移入展开。</p></div>
       </section>
       <h3 id="guide-keys">快捷键速查</h3>
       <dl class="guide-keys" aria-labelledby="guide-keys">
         <div><dt>全局呼出 / 收起</dt><dd><span id="guide-hotkey"></span><button id="guide-edit">修改</button></dd></div>
+        <div><dt>切换完整 / 极简模式</dt><dd><kbd>Ctrl + M</kbd></dd></div>
         <div><dt>回到输入框</dt><dd><kbd>Ctrl + N</kbd></dd></div>
         <div><dt>全局搜索</dt><dd><kbd>Ctrl + F</kbd></dd></div>
         <div><dt>撤回操作，最多 64 步</dt><dd><kbd>Ctrl + Z</kbd></dd></div>
@@ -485,6 +508,12 @@
       </button>
       <button role="switch" aria-checked="false" data-setting="edge_hide">
         <span>贴边自动隐藏<small>拖出屏幕左右边沿即收起，移入边缘展开</small></span><i></i>
+      </button>
+      <label class="mini-range" for="mini-opacity">极简模式空闲透明度<output id="mini-value"></output>
+        <input id="mini-opacity" type="range" min="65" max="100" step="1">
+      </label>
+      <button role="switch" aria-checked="true" data-setting="mini_hover_clear">
+        <span>极简模式鼠标移入恢复清晰</span><i></i>
       </button>
     </div>
     <div class="key-setting">

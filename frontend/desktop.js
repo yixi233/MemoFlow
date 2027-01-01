@@ -7,19 +7,44 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   let state, last, serial = 0, setting = false, pressed = false, composing = false;
   const switches = [...box.querySelectorAll('[data-setting]')];
 
+  const slider = $('#mini-opacity'), output = $('#mini-value');
+  let preview = Promise.resolve(), queuedSample;
+  function sample(value) {
+    if (queuedSample) { queuedSample.value = value; return; }
+    const request = queuedSample = {value};
+    preview = preview.then(()=>{
+      queuedSample = null;
+      return api().preview_mini(request.value);
+    }).catch(report);
+  }
+  slider.oninput = () => {
+    output.textContent = slider.value + '%';
+    sample(slider.valueAsNumber);
+  };
+  slider.onchange = () => {
+    sample(null);
+    update('mini_opacity',slider.valueAsNumber);
+  };
+  box.addEventListener('close',()=>sample(null));
+
   function showError(text) {
     error.textContent = text || '';
     error.hidden = !text;
   }
   function paint(next) {
+    $('#mini-toggle').hidden = !next;
     if (!next) {
       $('#desktop-open').hidden = true;
       return;
     }
     state = next;
-    $('#resize-corner').hidden = false;
+    $('#resize-corner').hidden = state.mini_mode;
+    slider.value = state.mini_opacity;
+    output.textContent = slider.value + '%';
     pin.setAttribute('aria-pressed',String(state.on_top));
     pin.title = state.on_top ? '取消窗口置顶' : '窗口置顶';
+    $('#mini-pin').setAttribute('aria-pressed',String(state.on_top));
+    $('#mini-pin').title = pin.title;
     $('#window-close').title = state.close_to_tray ? '隐藏到系统托盘' : '关闭';
     for (const b of switches) b.setAttribute('aria-checked',String(state[b.dataset.setting]));
     choices.value = [...choices.options].some(o => o.value === state.hotkey) ? state.hotkey : 'custom';
@@ -108,7 +133,7 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   function guard() {
     if (!state) return;
     const field = document.activeElement;
-    const editing = field?.matches('.title-input,.editor,.step-text,.step-new,#query,[contenteditable=true]') ||
+    const editing = state.mini_mode ? field === $('#mini-input') : field?.matches('.title-input,.editor,.step-text,.step-new,#query,[contenteditable=true]') ||
       $('#quick-input').value.length > 0;
     const protect = !!(editing || composing || pressed || blocked() ||
       $('dialog[open],.popup:not([hidden]),.is-revealed,.is-dragging,.step-dragging,.reordering,.is-leaving,.dragging'));
@@ -140,11 +165,17 @@ function bindDesktop({api, closePanel, message, report, command, blocked}) {
   document.addEventListener('appearancechange',guard);
   new MutationObserver(guard).observe(document.body,{subtree:true,attributes:true,
     attributeFilter:['open','class','hidden']});
+  let starting = true, deferred;
   window.memoDesktop = action => {
+    if (starting) { deferred = action; return; }
     if (action === 'refresh') return void refresh().catch(report);
     if (action === 'settings') return void settings().catch(report);
     command(action);
   };
-  return {refresh,guard,settings,current:()=>state,composing:()=>composing,canHide:()=>state?.close_to_tray,
+  function ready() {
+    starting = false;
+    if (deferred) window.memoDesktop(deferred);
+  }
+  return {refresh,paint,guard,ready,settings,current:()=>state,composing:()=>composing,canHide:()=>state?.close_to_tray,
     start:async()=>{ await refresh(); if (state?.error) message(state.error); }};
 }

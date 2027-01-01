@@ -236,5 +236,20 @@ function bindLibrary({api, change, busy, closePanel, resetGestures, confirm, mes
       $('#toast').title = backup;
     });
   };
+  $('#reset-open').onclick = () => {
+    closePanel();
+    change(async () => {
+      const plan = await api().prepare_reset();
+      const ok = await confirm('初始化数据库？',
+        '将清空全部分类、备忘、步骤与回收站，并恢复为初始 4 个分类和 3 张新手引导卡。系统会先自动备份当前数据库，备份失败时将取消操作。外观与桌面设置保持不变。',
+        '备份并初始化',{...plan,name:'当前本地数据',danger:true});
+      if (!ok) return api().cancel_reset(plan.token);
+      const backup = await api().confirm_reset(plan.token);
+      leave();
+      await afterImport();
+      message('数据库已初始化，原数据库已备份');
+      $('#toast').title = backup;
+    });
+  };
   return {search,leave,active:()=>!!page};
 }

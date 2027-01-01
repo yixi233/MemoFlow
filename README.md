@@ -1,6 +1,19 @@
-# MemoFlow v0.8.5
+# MemoFlow v0.9.0
 
 MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句话即可分类、设定截止日并推荐图标。每天可以从各个分类中选出三件专注事项。界面、图标和数据都在本机，无须联网或登录。运行需要 Microsoft Edge WebView2 Runtime，支持跟随系统、浅色与深色模式。
+
+## 桌面极简模式
+
+点击置顶旁的小窗按钮，按 `Ctrl + M`，或在托盘勾选「极简模式」。双击极简标题栏或点右上角 ↗ 返回。点击事项标题会展开原卡片。输入法拼词或弹窗打开时不响应切换快捷键。
+
+- 有今日专注时按选择顺序显示，保留划掉的完成项。未选专注时跨分类显示逾期、今天到期和置顶待办，每条只显示一次。点击圆圈完成，8 秒内可撤回。
+- 点击「＋ 快速添加」，输入「#生活 明天取快递」后按 Enter。未指定分类时使用当前分类。还有名额时会自动加入今日专注。按 Esc 收起，未提交的文字可在本次运行中再次展开继续编辑。
+- 全局快捷键默认是 `Ctrl + Alt + M`。从后台呼出时聚焦当前模式的输入框，再按一次收起。托盘「新建闪念」始终打开完整模式的闪念分类。
+- 浮窗宽约 280 CSS 像素，高度随内容在 136 至 460 像素间调整，受工作区限制。首次进入时在当前屏幕右上角，之后独立记住位置。完整窗口的坐标、尺寸和透明度保留。
+- 「桌面与快捷键」可调整极简空闲透明度（默认 85%，范围 65% 至 100%）及移入恢复清晰（默认开启）。输入、弹窗和 6 像素触发条保持清晰。拖动滑块时用当前窗口临时预览。
+- `desktop.json` 新增 `mini_mode`、`mini_x`、`mini_y`、`mini_opacity`、`mini_hover_clear`。旧配置自动补默认值。数据库、备份、外观和引导格式不变。
+
+[极简悬浮卡](docs/previews/v0.9.0/01-mini-mode.png) · [青屿绿深色快速添加](docs/previews/v0.9.0/02-mini-quick-add.png) · [标题栏入口和设置](docs/previews/v0.9.0/03-mini-settings-entry.png)
 
 ## 外观与显示
 
@@ -162,6 +175,12 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 ![最近删除](docs/previews/v0.4.0/01-trash.png)
 
+## 初始化数据库
+
+从「⋯ → 初始化数据库」查看当前分类、备忘总数和最近删除条数。默认选中「取消」。点击红色「备份并初始化」后，程序会先备份并校验数据库，再清空所有分类、备忘、步骤和回收站，恢复为 4 个系统分类和 3 张新手引导卡。备份或写入失败时保留原库。外观和桌面设置保持不变。成功后返回闪念，清除草稿和撤回记录。将鼠标停在成功提示上可查看备份文件名。
+
+如需回滚，先从托盘彻底退出 MemoFlow。把 `%LOCALAPPDATA%\MemoFlow` 整个目录改名留存，在原位置新建空的 `MemoFlow` 文件夹。将留存目录中对应时间的 `memo_flow-before-reset-日期-时间-微秒.db` **复制**到新文件夹并改名为 `memo_flow.db`。可一并复制 `appearance.json`、`desktop.json` 和 `onboarding.json` 保留偏好。不要带入原库的 `-wal`、`-shm`、`-journal` 文件。重新启动核对数据，保留目录副本直至核对完成。此备份是 SQLite 文件，不能通过 JSON 导入。
+
 ## JSON 换机与回滚
 
 1. 在旧电脑的「⋯」菜单导出 JSON，复制到新电脑。此文件包含完整备忘与回收站内容，请妥善保管。
@@ -196,11 +215,11 @@ MemoFlow 是一款适用于 Windows x64 的本地桌面备忘录。输入一句�
 
 1. 先退出旧版。各版本共用 `%LOCALAPPDATA%\MemoFlow\memo_flow.db`，不要同时运行。
 
-2. v0.8.5 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
+2. v0.9.0 检测到版本低于 3 的旧版数据库时，在原目录通过 SQLite 在线备份与 PRAGMA quick_check 写入并校验 `memo_flow-before-v3-日期-时间-微秒.db`，随后在事务中升级。若备份失败则不继续。不要用旧程序打开已升级的库，旧程序不能识别软删除。
 
 3. 若需回到旧版，退出两个程序，先将整个数据目录复制到安全位置。另建空的 MemoFlow 数据目录，放入升级前的备份副本，改名为 `memo_flow.db` 后启动旧版。备份只包含升级前的数据。
 
-4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.8.5（不含），涵盖 v0.8.0 及此前的同系列安装。检测到同系列 0.8.5 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
+4. 换机可用上述 JSON 方法，或在退出程序后复制整个数据目录。MSI 沿用原 UpgradeCode，更新了 ProductCode，目标升级范围为 0.0.0（含）至 0.9.0（不含），涵盖 v0.8.5 及此前的同系列安装。检测到同系列 0.9.0 或更高版本时阻止重复覆盖或降级，保留原安装维护流程。
 
 ## 交互
 
@@ -245,7 +264,7 @@ powershell.exe -NoProfile -File .\packaging\build-release.ps1 -Python .\.venv\Sc
 使用同一 EXE 构建 MSI。
 
 ```powershell
-powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.8.5-Setup-x64.msi
+powershell.exe -NoProfile -File .\packaging\build-msi.ps1 -Exe .\dist\MemoFlow.exe -OutputPath .\dist\MemoFlow-v0.9.0-Setup-x64.msi
 ```
 
 构建 MSI 使用 Windows 自带的 makecab 和 Windows Installer。脚本不会覆盖已有安装包，重复构建请换一个新的输出路径。版本资源与 MSI 产品版本分别维护在 packaging/version.txt 和 packaging/build-msi.ps1 中。
@@ -266,7 +285,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ### 版本与回归范围
 
 - 数据库保持 user_version = 3。测试覆盖首次启动、空库升级、恢复后去重、原子写入失败、静默启动、托盘提醒与热键冲突，并保留原有日期、排序、备份及贴边测试。
-- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{5B0AECF4-0144-48B1-BED9-F14B01125B49}`。MF_OLD 识别 [0.0.0, 0.8.5)，MF_NEW 识别 0.8.5 及更新版本（属性 258）。
+- MSI 沿用 UpgradeCode `{BDB0849C-E9A3-448B-86F4-B2910CCDC775}`，ProductCode 为 `{6158EA0F-AD1A-41B7-9A3C-0ADDCC5A9B62}`。MF_OLD 识别 [0.0.0, 0.9.0)，MF_NEW 识别 0.9.0 及更新版本（属性 258）。
 
 ### 复跑浏览器测试
 
@@ -275,7 +294,7 @@ $env:LOCALAPPDATA = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 ```powershell
 .\.venv\Scripts\python.exe -m pip install playwright
 .\.venv\Scripts\python.exe -m playwright install chromium
-$env:MEMOFLOW_APPEARANCE_SHOTS = "docs\previews\v0.8.5"
+$env:MEMOFLOW_MINI_SHOTS = "docs\previews\v0.9.0"
 .\.venv\Scripts\python.exe tests\desktop_ui.py
 ```
 
@@ -300,9 +319,9 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 
 准备一条置顶、三条普通备忘。轻点正文和卡片内边距，确认都能展开。立即左右滑，确认管理与完成仍可用。按住普通卡片右上留白，等描边出现后拖到置顶卡片上，松手后应只到普通区第一位。按住后原地松手应保持收起，下一次点击正常。按住唯一的置顶卡片应不浮起。展开后分别编辑标题和备注，点击内边距，确认已保存并收起。
 
-- `tests/desktop_ui.py` 共 31 组。覆盖六套主题与深浅切换、滑块预览与保存、显示开关、320×420 大字号、分类手柄与键盘排序，并复测原有交互。
+- `tests/desktop_ui.py` 共 37 组。覆盖初始化摘要与取消、备份重置与界面清理、极简切换、聚合与撤回、快捷添加与定位、主题及高度回调。覆盖六套主题与深浅切换、滑块预览与保存、显示开关、320×420 大字号、分类手柄与键盘排序，并复测原有交互。
 
-- `tests/test_memo.py` 共 76 项。临时库覆盖外观偏好兼容与写入失败、启动底色、透明度与贴边、分类排序与快照往返、清单操作、并发写入、非法顺序拦截、专注与撤回、Markdown 导出、JSON 往返、迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
+- `tests/test_memo.py` 共 87 项。覆盖初始化与备份完整性、一次性口令、失败回滚、引导状态、极简配置、几何、贴边、透明度、聚合与原子添加测试。临时库覆盖外观偏好兼容与写入失败、启动底色、透明度与贴边、分类排序与快照往返、清单操作、并发写入、非法顺序拦截、专注与撤回、Markdown 导出、JSON 往返、迁移备份、失败阻断、日期与本地统计、同组排序、重排后新增、旧版恢复及已有功能。
 
 - 在编辑标题时选中文字、拖动和横向滚动。确认卡片保持原位，输入法确认候选词后继续输入。归档后检查只读状态。
 
@@ -323,6 +342,7 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 - backend/desktop.py 处理桌面配置原子写入、工作区钳制、快捷键规范化与当前用户自启。
 - backend/windows.py 管理目录隔离的互斥体与自动复位唤醒事件，借助隐藏消息窗口接收 WM_HOTKEY。
 - backend/shell.py 在 WinForms UI 线程中管理托盘、窗口及定时器。工作线程通过 Invoke 交付操作，原生回调通过 WebView2 异步通知前端，保存完成后再隐藏或退出。
+- frontend/mini.js 和 mini.css 管理极简列表、快速添加、内容高度与主题适配。
 - frontend/desktop.js 和 desktop.css 管理设置、录键、缩放及带序号的防误缩状态。
 - tests/desktop_ui.py 提供可选的浏览器回归测试。
 - packaging/build-release.ps1 与 .github/workflows/release.yml 提供 Windows 手动构建入口，不自动发布。
@@ -336,7 +356,7 @@ reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v MemoFlow
 
 - backend/preferences.py 读写独立外观配置，计算启动背景色。
 
-- backend/restore.py 负责原生选择、快照校验与事务恢复，backend/db.py 复用 SQLite 在线备份和 quick_check。
+- backend/restore.py 负责原生选择、快照校验、事务恢复与数据库初始化，backend/db.py 复用 SQLite 在线备份和 quick_check。
 
 - frontend/library.js、library.css 管理搜索、回收站与导入的界面。
 

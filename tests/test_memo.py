@@ -551,6 +551,118 @@ class MemoTests(unittest.TestCase):
         d.normal = d.form.Bounds
         return d, pos
 
+    def test_mini_config(self):
+        from backend.desktop import read_desktop, write_desktop, DEFAULTS as settings
+        path = self.folder / "desktop.json"
+        path.write_text('{"x":72,"edge_hide":true}')
+        self.assertEqual(read_desktop(self.folder), dict(settings, x=72, edge_hide=True))
+        cfg = dict(settings, mini_x=-540, mini_y=32, mini_mode=True, mini_opacity=65, mini_hover_clear=False)
+        write_desktop(self.folder, cfg)
+        self.assertEqual(read_desktop(self.folder), cfg)
+        for bad in (10, 200, True, 88.5, "95", None):
+            path.write_text(json.dumps(dict(mini_opacity=bad, mini_x=False, mini_hover_clear=0, mini_mode=1)))
+            self.assertEqual(read_desktop(self.folder), settings)
+
+    def _mini_desktop(self):
+        from types import SimpleNamespace
+        d, pos = self._edge_desktop()
+        d.F.FormStartPosition = SimpleNamespace(Manual=0)
+        d.Size = lambda *args: args
+        d.areas = lambda: [(0, 0, 1280, 900), (-1600, 30, 1600, 1000)]
+        d.full_minimum = d.minimum
+        d.scale = 1
+        return d, pos
+
+    def test_mini_geometry(self):
+        d, _ = self._mini_desktop()
+        full = d.normal = d.form.Bounds = (-920, 120, 470, 701)
+        d.switch_mode(True)
+        self.assertEqual(d.normal, (-300, 50, 280, 136))
+        self.assertEqual(d.form.MinimumSize, (280, 136))
+        d.form.Bounds = (-740, 800, 280, 136)
+        self.api.mini_height(900, 1.5)
+        self.assertEqual(d.normal, (-740, 340, 420, 690))
+        d.switch_mode(False)
+        self.assertEqual(d.normal, full)
+        self.assertEqual(d.form.MinimumSize, (320, 420))
+        d.switch_mode(True)
+        self.assertEqual(d.normal[:2], (-740, 340))
+        d.areas = lambda: [(0, 0, 850, 480)]
+        d.fit_mini(460, 1.5)
+        self.assertEqual(d.normal, (0, 0, 420, 480))
+        d.switch_mode(False)
+        self.assertEqual(d.normal, (0, 0, 470, 480))
+
+    def test_mini_opacity(self):
+        d, pos = self._mini_desktop()
+        d.set_opacity(71)
+        d.preview_mini(67)
+        self.assertEqual(d.form.Opacity, .67)
+        d.preview_mini(None)
+        d.switch_mode(True)
+        d.cfg["edge_hide"] = False
+        self.assertEqual(d.form.Opacity, .85)
+        pos.X, pos.Y = 1200, 45
+        d.tick()
+        self.assertEqual(d.form.Opacity, 1)
+        d.cfg["mini_hover_clear"] = False
+        d.tick()
+        self.assertEqual(d.form.Opacity, .85)
+        for obj, name in [(d, "guard"), (d.menu, "Visible"), (d, "dialogs")]:
+            setattr(obj, name, True)
+            d.tick()
+            self.assertEqual(d.form.Opacity, 1)
+            setattr(obj, name, False)
+        d.slide(274)
+        self.assertEqual(d.form.Opacity, 1)
+        d.expand()
+        self.assertEqual(d.form.Opacity, .85)
+        d.switch_mode(False)
+        self.assertEqual(d.form.Opacity, .71)
+
+    def test_mini_edge_anchor(self):
+        from backend.desktop import read_desktop
+        for x, side, anchor in [(-34, -1, 0), (1040, 1, 1000)]:
+            d, _ = self._mini_desktop()
+            d.switch_mode(True)
+            d.form.Bounds = (x, 650, 280, 136)
+            d.snap()
+            d.fit_mini(340, 1)
+            d.persist()
+            self.assertEqual(d.edge, side)
+            self.assertEqual(d.normal, (anchor, 560, 280, 340))
+            self.assertEqual(d.form.Left, anchor + side*274)
+            self.assertEqual(read_desktop(self.folder)["mini_x"], anchor)
+            d.expand()
+            d.fit_mini(190, 1)
+            self.assertEqual((d.form.Left, d.edge, d.form.Height), (anchor, side, 190))
+
+    def test_mini_selection(self):
+        today = date.today()
+        self.assertFalse(self.api.mini_view()["items"])
+        a = self.api.add_item(1, "今日", "", today.isoformat())
+        b = self.api.add_item(2, "逾期", "", (today-timedelta(days=1)).isoformat())
+        c = self.api.add_item(3, "置顶")
+        self.api.act(a, "pin")
+        self.api.act(c, "pin")
+        self.api.add_item(2, "明天", "", (today+timedelta(days=1)).isoformat())
+        self.assertEqual([i["id"] for i in self.api.mini_view()["items"]], [b,a,c])
+        self.api.set_focus(c, True)
+        self.api.act(c, "complete")
+        view = self.api.mini_view()
+        self.assertTrue(view["focused"])
+        self.assertEqual([(i["id"], i["status"]) for i in view["items"]], [(c, "done")])
+
+    def test_mini_atomic_add(self):
+        with patch("backend.focus.change", side_effect=ValueError), self.assertRaises(ValueError):
+            self.api.add_item(1, "回滚", mini=True)
+        self.assertFalse(self.api.get_view()["items"])
+        for i in range(4):
+            item = self.api.add_item(1, str(i), mini=True)
+            self.assertEqual(item["focused"], i < 3)
+        self.assertEqual(len(self.api.mini_view()["items"]), 3)
+        self.assertEqual(len(self.api.get_view()["items"]), 4)
+
     def test_snap_past_edges_and_bounds_reentry(self):
         from backend.desktop import read_desktop
         for x, side, anchor, cursor in [(-80, -1, 0, 110), (960, 1, 884, 1100),
@@ -1022,6 +1134,106 @@ class MemoTests(unittest.TestCase):
         path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
         self.window.create_file_dialog.return_value = (str(path),)
         return self.api.prepare_import()
+
+    def test_reset_restores_installation_and_preserves_backup(self):
+        from backend.desktop import write_desktop, DEFAULTS as desktop
+        self.api.set_theme("dark")
+        write_desktop(self.folder, dict(desktop, mini_mode=True, mini_x=377))
+        mark(self.folder, "tray_hint_shown")
+        mark(self.folder, "starter_seeded")
+        prefs = {p: p.read_bytes() for p in self.folder.glob("*.json")}
+        cid = self.api.add_category("出行", "trip", "rose")
+        item = self.api.add_item(cid, "查车次", "calendar")
+        self.api.add_step(item, "查周末票")
+        self.api.set_focus(item, True)
+        self.api.save_note(item, "靠窗")
+        self.api.act(self.api.add_item(1, "已完成"), "complete")
+        undo = self.api.act(self.api.add_item(2, "删除"), "delete")
+        before = snapshot(self.db)
+        imported = self.select_json(before)["token"]
+        plan = self.api.prepare_reset()
+        self.assertEqual((plan["categories"], plan["items"], plan["deleted"]), (5, 3, 1))
+        name = self.api.confirm_reset(plan["token"])
+        self.assertRegex(name, r"^memo_flow-before-reset-\d{8}-\d{6}-\d{6}\.db$")
+        with closing(sqlite3.connect(self.folder / name)) as db:
+            db.row_factory = sqlite3.Row
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            for table in ("categories", "items"):
+                self.assertEqual([dict(r) for r in db.execute("SELECT * FROM "+table+" ORDER BY id")],
+                                 sorted(before[table], key=lambda r:r["id"]))
+        after = snapshot(self.db)
+        self.assertEqual(after["schema_version"], 3)
+        self.assertEqual([(c["id"], c["system_key"], c["name"], c["sort_order"], c["icon"], c["theme"])
+                          for c in after["categories"]], [
+            (1,"idea","闪念",0,"bulb","iris"), (2,"work","正事",1,"case","blue"),
+            (3,"life","生活",2,"home","mint"), (4,"later","以后再说",3,"clock","slate")])
+        self.assertEqual([i["id"] for i in after["items"]], [1,2,3])
+        self.assertEqual(after["items"][2]["due_date"], date.today().isoformat())
+        cold = Database(self.folder/"fresh"/"memo_flow.db")
+        self.assertTrue(seed_starters(cold, is_new_db=True))
+        def cards(rows):
+            return [{k:v for k,v in row.items() if k not in ("created_at","updated_at")} for row in rows]
+        self.assertEqual(cards(after["items"]), cards(snapshot(cold)["items"]))
+        for p, data in prefs.items():
+            self.assertEqual(p.read_bytes(), data)
+        unchanged = self.path.read_bytes()
+        for method, token in [(self.api.undo,undo), (self.api.confirm_import,imported),
+                              (self.api.confirm_reset,plan["token"])]:
+            with self.assertRaises(ValueError):
+                method(token)
+        self.assertEqual(self.path.read_bytes(), unchanged)
+
+    def test_reset_token_cancel_invalid_and_superseded(self):
+        self.api.add_item(1,"原备忘")
+        before = self.path.read_bytes()
+        old = self.api.prepare_reset()["token"]
+        key = self.api.prepare_reset()["token"]
+        for bad in (old, None, "", False, "not-a-token"):
+            with self.assertRaisesRegex(ValueError,"初始化确认已失效"):
+                self.api.confirm_reset(bad)
+        self.api.cancel_reset(key)
+        with self.assertRaises(ValueError):
+            self.api.confirm_reset(key)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(list(self.folder.glob("*before-reset*")))
+
+    def test_reset_rejects_failed_or_corrupt_backups(self):
+        token = self.api.act(self.api.add_item(1, "可撤回"), "complete")
+        before = self.path.read_bytes()
+        bad = self.folder/"bad.db"
+        for payload in (None, b"", b"corrupt database"):
+            if payload is not None:
+                bad.write_bytes(payload)
+            key = self.api.prepare_reset()["token"]
+            with patch.object(Database,"_backup",return_value=bad), self.assertRaisesRegex(ValueError,"备份"):
+                self.api.confirm_reset(key)
+            self.assertEqual(before, self.path.read_bytes())
+        key = self.api.prepare_reset()["token"]
+        with patch.object(Database,"_backup",side_effect=OSError), self.assertRaisesRegex(ValueError,"备份"):
+            self.api.confirm_reset(key)
+        with self.assertRaises(ValueError):
+            self.api.confirm_reset(key)
+        self.assertEqual(before, self.path.read_bytes())
+        self.api.undo(token)
+
+    def test_reset_write_failure_rolls_back(self):
+        token = self.api.act(self.api.add_item(1, "保留"), "delete")
+        before = self.path.read_bytes()
+        key = self.api.prepare_reset()["token"]
+        with patch("backend.restore.insert_starters",side_effect=sqlite3.IntegrityError), self.assertRaises(ValueError):
+            self.api.confirm_reset(key)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(len(list(self.folder.glob("*before-reset*"))),1)
+        self.assertFalse(read_onboarding(self.folder)["starter_seeded"])
+        self.api.undo(token)
+        self.assertEqual(self.api.get_view()["items"][0]["content"], "保留")
+
+    def test_reset_marks_unseeded_upgrade(self):
+        mark(self.folder, "tray_hint_shown")
+        self.api.confirm_reset(self.api.prepare_reset()["token"])
+        self.assertEqual(read_onboarding(self.folder), dict(starter_seeded=True, tray_hint_shown=True))
+        self.assertFalse(seed_starters(self.db, is_new_db=True))
+        self.assertEqual(len(self.api.get_view()["items"]), 3)
 
     def test_import_roundtrip_and_online_backup(self):
         cid = self.api.add_category("出行", "trip", "rose")

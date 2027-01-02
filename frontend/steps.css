@@ -104,9 +104,7 @@ details[open]:has(.checklist:not([hidden])) .edit-tools {
   .edit-tools button { padding-inline:4px; }
   .step-prompt button { padding:5px 8px; }
 }
-@media(prefers-reduced-motion:no-preference) {
-  .step-prompt,.checklist { animation:step-enter 150ms ease-out; }
-  .step-dragging .step-row:not(.step-floating) { transition:transform 125ms ease-out; }
-  .step-progress progress::-webkit-progress-value { transition:width 190ms ease-out; }
-  @keyframes step-enter { from { opacity:0; translate:0 3px; } }
-}
+.step-prompt,.checklist { animation:step-enter 150ms ease-out; }
+.step-dragging .step-row:not(.step-floating) { transition:transform 125ms ease-out; }
+.step-progress progress::-webkit-progress-value { transition:width 190ms ease-out; }
+@keyframes step-enter { from { opacity:0; translate:0 3px; } }

@@ -93,6 +93,8 @@ def validate(data):
             icon, theme = DEFAULTS.get(key, ("tag", "iris"))
             cat.setdefault("icon", icon)
             cat.setdefault("theme", theme)
+        # 老备份未记录分类位置时，保留导出数组的顺序。显式非法值仍由 check_row 拒绝。
+        cat.setdefault("sort_order", index - 1)
         check_row(cat, CATEGORY, ids, label)
         name = cat["name"]
         require(text_ok(name) and name.strip(), label + "名称不能为空")

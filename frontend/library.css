@@ -68,4 +68,4 @@ mark { background:color-mix(in srgb,var(--brand) 18%,transparent); color:var(--a
 .card.located { animation: locate 1.8s ease-out; }
 @keyframes locate { 30% {box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 18%,transparent);} }
 :root[data-appearance=dark] .result-state.done { color:#8de3c2; }
-@media (prefers-reduced-motion: reduce) { #app > #library,.card.located {animation:none;} }
+

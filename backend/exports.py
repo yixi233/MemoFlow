@@ -18,7 +18,7 @@ def snapshot(database):
         return {
             "schema_version": db.execute("PRAGMA user_version").fetchone()[0],
             "exported_at": utc_now(),
-            "categories": [dict(c) for c in db.execute("SELECT * FROM categories ORDER BY sort_order,id")],
+            "categories": [dict(c) for c in db.execute("SELECT * FROM categories ORDER BY sort_order ASC,id ASC")],
             "items": [dict(r) for r in db.execute("""SELECT * FROM items
                 ORDER BY category_id,status,is_pinned DESC,sort_order,id DESC""")],
         }

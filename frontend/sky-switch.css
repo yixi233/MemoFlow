@@ -1,0 +1,109 @@
+/* 永久保留两层天景，切换仅改变各图层透明度和位置。 */
+#theme-toggle {
+  width:52px; height:30px; margin-right:5px; border-radius:16px;
+}
+/* 配色跟随同一个 data-palette。昼夜各有固定色阶，切换明暗只交叉淡化两层。 */
+[data-palette=mist] #theme-toggle {
+  --day-top:#9c95ed; --day-low:#e3d5fa; --night-top:#282454; --night-low:#7566ac;
+  --dusk-low:#ffbc97; --moon-tint:#fff3cd;
+}
+[data-palette=jade] #theme-toggle {
+  --day-top:#50b9ac; --day-low:#c3efda; --night-top:#103c41; --night-low:#418677;
+  --dusk-low:#ffd5a5; --moon-tint:#edffdb;
+}
+[data-palette=sky] #theme-toggle {
+  --day-top:#63b6f6; --day-low:#c6ebff; --night-top:#123361; --night-low:#497fa7;
+  --dusk-low:#ffcfa9; --moon-tint:#effaff;
+}
+[data-palette=sunset] #theme-toggle {
+  --day-top:#ed896d; --day-low:#ffcea1; --night-top:#4b263b; --night-low:#ac5944;
+  --dusk-low:#ffb269; --moon-tint:#ffe5b2;
+}
+[data-palette=moonlight] #theme-toggle {
+  --day-top:#738ad9; --day-low:#c6cafa; --night-top:#121e48; --night-low:#5057a4;
+  --dusk-low:#f3b5cd; --moon-tint:#f1f1ff;
+}
+[data-palette=graphite] #theme-toggle {
+  --day-top:#8994a6; --day-low:#d8dfe7; --night-top:#242934; --night-low:#596478;
+  --dusk-low:#e1c2b4; --moon-tint:#f1f4fa;
+}
+#theme-toggle:active { scale:1 }
+#theme-toggle svg {
+  width:50px; height:auto; border-radius:100px; overflow:hidden; stroke:none;
+  box-shadow:0 1px 3px #18235724,0 0 0 1px #ffffff70;
+}
+#theme-toggle:hover svg { filter:brightness(1.06) }
+/* 天体始终是实心的，横幅由前景裁切，胶囊由圆角底缘裁切。 */
+.landscape .sun { transform-origin:95px 68px }
+.landscape .moon { transform-origin:345px 68px; transform:rotate(-32deg) }
+[data-appearance=dark] .landscape .sun { transform:rotate(32deg) }
+[data-appearance=dark] .landscape .moon { transform:rotate(0deg) }
+#theme-toggle .moon { transform:translate(-6px,26px) rotate(-25deg); transform-origin:42px 13px }
+[data-appearance=dark] #theme-toggle .moon { transform:none }
+[data-appearance=dark] #theme-toggle .sun { transform:translate(6px,26px) }
+.twilight,.night-sky,.star,.moon .halo,[data-appearance=dark] .sun .halo { opacity:0 }
+[data-appearance=dark] .landscape .night-sky { opacity:.58 }
+[data-appearance=dark] #theme-toggle .night-sky,[data-appearance=dark] .moon .halo { opacity:1 }
+[data-appearance=dark] .cloud { transform:translate(9px,7px); opacity:0 }
+[data-appearance=dark] .flock { transform:translate(18px,-9px); opacity:0 }
+.star { transform-box:fill-box; transform-origin:center; transform:translateY(3px) scale(.5) }
+[data-appearance=dark] .star { opacity:.95; transform:none }
+[data-appearance=dark] .star:nth-child(even) { opacity:.7 }
+.star:nth-child(2) { --i:1 }
+.star:nth-child(3) { --i:2 }
+.star:nth-child(4) { --i:3 }
+.star:nth-child(5) { --i:4 }
+.star:nth-child(6) { --i:5 }
+.star:nth-child(7) { --i:6 }
+.star:nth-child(8) { --i:7 }
+#mini-head #theme-toggle { width:46px; margin-right:2px }
+#mini-head #theme-toggle svg { width:44px }
+@media (max-width:365px) {
+  .titlebar .pywebview-drag-region { font-size:12px; gap:4px; white-space:nowrap }
+  .titlebar .icon-btn { width:27px }
+  .titlebar #theme-toggle { width:45px; margin-right:2px }
+  .titlebar #theme-toggle svg { width:43px }
+  #mini-drag { gap:4px }
+}
+:root[data-animations=true][data-appearance=dark] .star {
+  animation:starlight 4.8s ease-in-out calc(1100ms + var(--i,0)*230ms) infinite;
+}
+.theme-transitioning {
+  --sink:cubic-bezier(.4,0,.72,.7);
+  --rise:cubic-bezier(.33,.74,.35,1);
+  --air:cubic-bezier(.35,0,.2,1);
+}
+.theme-transitioning .night-sky { transition:opacity 940ms var(--air) }
+.theme-transitioning .sun { transition:transform 730ms var(--rise) var(--sun-wait,320ms) }
+.theme-transitioning .moon { transition:transform 420ms var(--sink) }
+.theme-transitioning[data-appearance=dark] .sun { transition:transform 460ms var(--sink) }
+.theme-transitioning[data-appearance=dark] .moon { transition:transform 710ms var(--rise) var(--moon-wait,340ms) }
+.theme-transitioning :is(.cloud,.flock) {
+  transition:transform 570ms var(--air) 460ms,opacity 570ms var(--air) 460ms;
+}
+.theme-transitioning[data-appearance=dark] :is(.cloud,.flock) {
+  transition:transform 430ms var(--air),opacity 430ms var(--air);
+}
+.theme-transitioning .halo { transition:opacity 240ms ease }
+.theme-transitioning[data-appearance=dark] .moon .halo,
+.theme-transitioning[data-appearance=light] .sun .halo { transition:opacity 560ms ease 460ms }
+.theme-transitioning .star { transition:opacity 260ms ease-out,transform 260ms ease-out }
+.theme-transitioning[data-appearance=dark] .star {
+  transition:opacity 235ms ease-out,transform 235ms var(--rise);
+  transition-delay:calc(405ms + var(--i,0)*60ms);
+}
+@keyframes starlight { 0%,100% { scale:1 } 50% { scale:.82 } }
+
+/* 仅过渡期启用。避免干预卡片手势的 transform、滚动、布局和原生窗口透明度。 */
+:root.theme-transitioning body :not(#theme-toggle,#theme-toggle *,.orbit,.cloud,.flock,.star,.night-sky,.halo,.twilight),
+:root.theme-transitioning body,
+:root.theme-transitioning dialog::backdrop,
+:root.theme-transitioning input::placeholder,
+:root.theme-transitioning textarea::placeholder,
+:root.theme-transitioning body *::before,
+:root.theme-transitioning body *::after {
+  transition-property:background-color,color,border-color,box-shadow,text-shadow,outline-color,
+    fill,stroke,stop-color,caret-color,accent-color,--mini-sky,--mini-haze,--tile-sky,--tile-haze;
+  transition-duration:800ms;
+  transition-timing-function:cubic-bezier(.35,0,.2,1);
+}

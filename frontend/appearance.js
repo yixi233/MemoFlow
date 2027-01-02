@@ -4,7 +4,6 @@
 const Appearance = (() => {
   const root = document.documentElement;
   const darkness = matchMedia('(prefers-color-scheme: dark)');
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const palettes = {mist:'晨雾紫', jade:'青屿绿', sky:'晴空蓝', sunset:'落日橙', moonlight:'月夜蓝', graphite:'墨石灰'};
   const state = {theme:'system', palette:'mist', opacity:100, density:'comfortable',
     font_size:'standard',show_landscape:true,show_time:true,show_gestures:true,animations:true};
@@ -20,25 +19,67 @@ const Appearance = (() => {
     }
   } catch { /* 非法地址使用默认外观。 */ }
 
-  const saved = {...state}, reduced = () => !state.animations || motion.matches;
-  let timer, pending = Promise.resolve(), finishSlider;
+  const saved = {...state}, reduced = () => !state.animations;
+  let pending = Promise.resolve(), finishSlider;
   const $ = q => document.querySelector(q);
-  const groups = {mode:'theme', swatch:'palette', density:'density', fontSize:'font_size'};
-
-  function paint(transition=false) {
-    if (transition && !reduced()) {
-      clearTimeout(timer);
-      root.classList.add('switching');
-      timer = setTimeout(()=>root.classList.remove('switching'),230);
+  const groups = {swatch:'palette', density:'density', fontSize:'font_size'};
+  let clearTheme, clearPalette;
+  // 连点时保留当前的晚霞亮度，正在下沉的天体直接反向，无需在半空等待。
+  function relay() {
+    const returning = root.dataset.appearance==='dark' ? 'sun' : 'moon';
+    for (const name of ['sun','moon']) {
+      const body = $('#theme-toggle .'+name);
+      const inFlight = name===returning && body?.getAnimations().some(a=>
+        a.transitionProperty==='transform' && a.playState==='running');
+      const prop = '--'+name+'-wait';
+      if (inFlight) root.style.setProperty(prop,'0ms');
+      else root.style.removeProperty(prop);
     }
-    if (reduced()) root.classList.remove('switching');
+    for (const layer of document.querySelectorAll('.twilight')) {
+      const current = Number(getComputedStyle(layer).opacity);
+      layer.getAnimations().forEach(a=>a.cancel());
+      layer.animate([{opacity:current,easing:'ease-in-out'}, {opacity:.86,offset:.46,easing:'ease-in-out'},
+        {opacity:0}],{duration:1050});
+    }
+  }
+  function settle() {
+    root.classList.remove('theme-transitioning');
+    root.style.removeProperty('--sun-wait');
+    root.style.removeProperty('--moon-wait');
+  }
+  function transition(kind) {
+    if (reduced()) {
+      clearTimeout(clearTheme);
+      clearTimeout(clearPalette);
+      settle();
+      root.classList.remove('switching');
+    } else if (kind==='theme') {
+      clearTimeout(clearTheme);
+      root.classList.remove('switching');
+      relay();
+      root.classList.add('theme-transitioning');
+      clearTheme = setTimeout(settle,1180);
+    } else if (kind==='palette') {
+      clearTimeout(clearPalette);
+      root.classList.add('switching');
+      clearPalette = setTimeout(()=>root.classList.remove('switching'),230);
+    }
+  }
+
+  function paint(kind) {
+    transition(kind);
     const dark = state.theme === 'system' ? darkness.matches : state.theme === 'dark';
     Object.assign(root.dataset,{appearance:dark?'dark':'light', palette:state.palette,
       density:state.density, fontSize:state.font_size, landscape:state.show_landscape,
       showTime:state.show_time, gestures:state.show_gestures, animations:state.animations});
     root.style.colorScheme = dark ? 'dark' : 'light';
+    const toggle = $('#theme-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed',String(dark));
+      toggle.title = dark ? '切换到日间模式' : '切换到夜间模式';
+    }
     if (reduced()) document.getAnimations().forEach(a=>a.cancel());
-    for (const b of document.querySelectorAll('#modes button,#appearance-dialog button')) {
+    for (const b of document.querySelectorAll('#appearance-dialog button')) {
       for (const [attr,key] of Object.entries(groups)) {
         if (attr in b.dataset) b.setAttribute('aria-pressed',String(b.dataset[attr]===state[key]));
       }
@@ -51,18 +92,21 @@ const Appearance = (() => {
     document.dispatchEvent(new Event('appearancechange'));
   }
   paint();
-  darkness.addEventListener('change',()=>{ if (state.theme==='system') paint(true); });
-  motion.addEventListener('change',()=>paint());
+  darkness.addEventListener('change',()=>{ if (state.theme==='system') paint('theme'); });
 
   function bind({api, desktop, closePanel, report}) {
     const box = $('#appearance-dialog'), range = $('#opacity-range'), error = $('#appearance-error');
     for (const [key,name] of Object.entries(palettes)) {
       const tile = document.createElement('button');
       tile.dataset.swatch = key;
-      tile.innerHTML = '<svg class="swatch-art" aria-hidden="true" viewBox="0 0 380 146" preserveAspectRatio="xMidYMid slice"><use href="#art-'+key+'"/></svg>' +
+      tile.innerHTML = '<svg class="swatch-art" aria-hidden="true" viewBox="0 0 380 146" preserveAspectRatio="xMidYMid slice"><circle class="tile-day" cx="219" cy="65" r="21" fill="var(--sun)"/><use class="tile-night" href="#crescent" fill="#fff4d4"/><use href="#art-'+key+'"/></svg>' +
         '<span>'+name+'</span><i><svg><use href="#check"/></svg></i>';
       $('#palette-options').append(tile);
     }
+    $('#theme-toggle').onclick = ()=>{
+      const dark = root.dataset.appearance==='dark';
+      commit('theme',dark?'light':'dark');
+    };
     paint();
     $('#appearance-open').onclick = () => {
       closePanel();
@@ -88,9 +132,11 @@ const Appearance = (() => {
       error.hidden = true;
       const ticket = serial[key] = (serial[key] || 0) + 1;
       state[key] = value;
-      paint(key==='theme' || key==='palette');
+      // 每次从当前插值反向过渡。桥接队列仅保存仍有效的明暗选择。
+      paint(key);
       pending = pending.then(async()=>{
         try {
+          if (key==='theme' && serial[key]!==ticket) return;
           await api().set_appearance(key,value);
           saved[key] = value;
           // 刷新 WebView 仍使用刚保存的首帧配置。
@@ -99,7 +145,7 @@ const Appearance = (() => {
         } catch (err) {
           if (serial[key]===ticket) {
             state[key] = saved[key];
-            paint();
+            paint(key);
             if (key==='opacity' && desktop.current()) await api().preview_opacity(saved[key]);
           }
           failure(err);
@@ -115,7 +161,7 @@ const Appearance = (() => {
       const pref = button.dataset.pref;
       if (pref) commit(pref,!state[pref]);
     }
-    $('#modes').onclick = box.onclick = choose;
+    box.onclick = choose;
 
     // 滑动中的同类请求合并，只在 change 时落盘。旧的预览先于最终值执行。
     range.oninput = () => {

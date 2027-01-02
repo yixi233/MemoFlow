@@ -87,8 +87,6 @@
   #day-total { padding:4px 7px; }
   #focus-picker { padding:12px; }
 }
-@media(prefers-reduced-motion:no-preference){
-  .praise { animation:today-in .25s ease-out; }
-  #focus-picker[open], #day-intro { animation:today-in .16s ease-out; }
-  @keyframes today-in { from { opacity:0; transform:translateY(4px); } }
-}
+.praise { animation:today-in .25s ease-out; }
+#focus-picker[open], #day-intro { animation:today-in .16s ease-out; }
+@keyframes today-in { from { opacity:0; transform:translateY(4px); } }

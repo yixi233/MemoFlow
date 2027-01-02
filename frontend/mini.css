@@ -3,10 +3,13 @@
 #app.mini #bottom:has(#undo-bar[hidden]) { display:none !important }
 #app.mini { background:var(--solid); }
 #app.mini #mini { display:flex; flex:1; min-height:0; flex-direction:column }
+@property --mini-sky { syntax:"<color>"; inherits:false; initial-value:transparent }
+@property --mini-haze { syntax:"<color>"; inherits:false; initial-value:transparent }
 #mini-head {
   display:flex; align-items:center; flex:none; height:45px; padding:0 7px 0 14px;
-  background:linear-gradient(112deg,color-mix(in srgb,var(--sky) 70%,var(--solid)),
-             color-mix(in srgb,var(--haze) 36%,var(--solid)) 93%);
+  --mini-sky:color-mix(in srgb,var(--sky) 70%,var(--solid));
+  --mini-haze:color-mix(in srgb,var(--haze) 36%,var(--solid));
+  background:linear-gradient(112deg,var(--mini-sky),var(--mini-haze) 93%);
 }
 #mini-head button { color:var(--sub); width:30px; height:30px }
 #mini-drag { gap:8px; cursor:move }
@@ -52,6 +55,4 @@
   .titlebar .icon-btn { width:29px }
 }
 @keyframes mini-in { from { opacity:0; translate:0 3px } }
-@media (prefers-reduced-motion:no-preference) {
-  :root:not([data-animations="false"]) :is(#mini,#mini-field,#mini-add) { animation:mini-in .16s ease-out }
-}
+:root:not([data-animations="false"]) :is(#mini,#mini-field,#mini-add) { animation:mini-in .16s ease-out }

@@ -56,12 +56,19 @@ class Database:
             if version > 3:
                 raise RuntimeError("数据库版本高于本程序，请使用更新版 MemoFlow")
             exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='items'").fetchone()
-            if exists and version < 3:
-                path = self._backup(db, "v3")
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(categories)")}
+            missing_order = columns and "sort_order" not in columns
+            if (exists and version < 3) or missing_order:
+                path = self._backup(db, "v3" if version < 3 else "category-order")
                 if not path or not path.is_file() or not path.stat().st_size:
                     raise RuntimeError("未生成可用的旧库备份，已停止升级")
             # 将建表、补字段、默认分类和版本号放在同一事务中。
             db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            # 旧库可能已经标记 v3。持锁后再查一次，避免并发启动重复加列。
+            if missing_order and "sort_order" not in {r["name"] for r in db.execute("PRAGMA table_info(categories)")}:
+                db.execute("ALTER TABLE categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+                ids = [r[0] for r in db.execute("SELECT id FROM categories ORDER BY id")]
+                db.executemany("UPDATE categories SET sort_order=? WHERE id=?", enumerate(ids))
             db.executemany(
                 """INSERT INTO categories(system_key, name, sort_order)
                    SELECT ?1, ?2, ?3 WHERE NOT EXISTS

@@ -230,6 +230,8 @@
       button.dataset.theme = category.theme;
       button.title = category.name + (category.count ? ' · 未完成 ' + category.count + ' 条' : '');
       button.setAttribute('aria-label', button.title);
+      button.title += ' · 拖动排序或按 Alt + ← / →';
+      button.setAttribute('aria-keyshortcuts','Alt+ArrowLeft Alt+ArrowRight');
       button.setAttribute('aria-pressed', String(category.id === current));
       const key = document.createElement('span');
       key.className = 'chip-key';
@@ -620,7 +622,7 @@
     });
   };
 
-  bindCategoryOrder(manager,()=>busy,(ids,moved)=>{
+  function saveCategoryOrder(ids,moved,keyboard=false) {
     change(async()=>{
       await api.reorder_categories(ids);
       const scroll = manager.scrollTop;
@@ -634,33 +636,18 @@
         const grip = $('#custom-categories [data-id="'+moved+'"] .category-grip');
         grip.focus({preventScroll:true});
         grip.scrollIntoView({block:'nearest'});
+      } else if (keyboard) {
+        chips.querySelector('[data-id="'+moved+'"]')?.focus();
       }
     });
-  });
-
-  let chipDrag = null;
+  }
+  bindCategoryOrder(manager,()=>busy,saveCategoryOrder);
+  bindChipOrder(chips,()=>busy || !api,saveCategoryOrder);
   chips.addEventListener('wheel', e => {
     if (e.ctrlKey || e.deltaX || chips.scrollWidth <= chips.clientWidth) return;
     e.preventDefault();
     chips.scrollLeft += e.deltaY;
   }, {passive:false});
-  chips.onpointerdown = e => {
-    if (e.button === 0 && e.pointerType === 'mouse')
-      chipDrag = {id:e.pointerId, x:e.clientX, start:chips.scrollLeft, moved:false};
-  };
-  chips.onpointermove = e => {
-    if (chipDrag?.id !== e.pointerId || !(e.buttons & 1)) return;
-    const dx = e.clientX - chipDrag.x;
-    if (!chipDrag.moved && Math.abs(dx) < 6) return;
-    chipDrag.moved = true;
-    chips.setPointerCapture(e.pointerId);
-    chips.classList.add('dragging');
-    chips.scrollLeft = chipDrag.start - dx;
-  };
-  chips.onpointerup = chips.onpointercancel = () => {
-    chips.classList.remove('dragging');
-    chipDrag = null;
-  };
   chips.onclick = e => {
     const button = e.target.closest('.chip');
     if (button && Number(button.dataset.id) !== current)

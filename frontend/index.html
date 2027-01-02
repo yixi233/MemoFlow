@@ -25,6 +25,7 @@
   <script defer src="guide.js"></script>
   <link rel="stylesheet" href="steps.css">
   <link rel="stylesheet" href="appearance.css">
+  <link rel="stylesheet" href="sky-switch.css">
   <script defer src="row-drag.js"></script>
   <script defer src="steps.js"></script>
   <link rel="stylesheet" href="mini.css">
@@ -98,7 +99,19 @@
           <stop stop-color="var(--sky)"/><stop offset=".55" stop-color="var(--haze)"/>
           <stop offset="1" stop-color="var(--base)"/>
         </linearGradient>
-        <radialGradient id="glow"><stop stop-color="var(--glow)"/><stop offset="1" stop-color="var(--glow)" stop-opacity="0"/></radialGradient>
+        <linearGradient id="deep-sky" x2="0" y2="1">
+          <stop stop-color="#101b49"/><stop offset=".57" stop-color="#464775"/><stop offset="1" stop-color="#827497"/>
+        </linearGradient>
+        <linearGradient id="afterglow" x2="0" y2="1">
+          <stop stop-color="#665792"/><stop offset=".33" stop-color="#be7b9e"/>
+          <stop offset=".51" stop-color="#ffba86"/><stop offset="1" stop-color="#d47d86"/>
+        </linearGradient>
+        <radialGradient id="warm-halo"><stop stop-color="#ffdc89" stop-opacity=".75"/><stop offset="1" stop-color="#ffc284" stop-opacity="0"/></radialGradient>
+        <radialGradient id="cool-halo"><stop stop-color="#c1dbff" stop-opacity=".48"/><stop offset="1" stop-color="#a4c6ff" stop-opacity="0"/></radialGradient>
+        <linearGradient id="sun-disc" x2="0" y2="1">
+          <stop stop-color="#fffce0"/><stop offset="1" stop-color="#ffdb83"/>
+        </linearGradient>
+        <path id="crescent" d="M225 49a20 20 0 1 0 12 25 14.4 14.4 0 1 1-12-25Z"/>
         <linearGradient id="mist" x2="0" y2="1">
           <stop stop-color="var(--base)" stop-opacity="0"/><stop offset="1" stop-color="var(--base)"/>
         </linearGradient>
@@ -109,12 +122,34 @@
         <path id="glint" d="M0-5Q0 0 4 0 0 0 0 5 0 0-4 0 0 0 0-5"/>
       </defs>
       <path fill="url(#sky)" d="M0 0h380v206H0z"/>
-      <ellipse cx="227" cy="91" rx="147" ry="85" fill="url(#glow)"/>
-      <g data-scene="mist"><g id="art-mist">
-      <circle fill="var(--sun)" cx="231" cy="84" r="23"/>
-      <g fill="none" stroke="var(--sun)" opacity=".75" stroke-linecap="round">
-        <path d="M125 63h36m-18-4h8m88 13h29m-14-4h23M56 96h20" stroke-width="1.5"/>
+      <path class="night-sky" fill="url(#deep-sky)" d="M0 0h380v206H0z"/>
+      <path class="twilight" fill="url(#afterglow)" d="M0 0h380v206H0z"/>
+      <g class="constellation" fill="#fff4df">
+        <use class="star" href="#glint" x="177" y="57"/>
+        <circle class="star" cx="246" cy="49" r="1.35"/>
+        <circle class="star" cx="191" cy="78" r="1.1"/>
+        <use class="star" href="#glint" x="252" y="76"/>
+        <circle class="star" cx="125" cy="29" r="1.15"/>
+        <circle class="star" cx="149" cy="41" r="1.5"/>
+        <circle class="star" cx="199" cy="38" r=".95"/>
+        <circle class="star" cx="165" cy="84" r=".95"/>
       </g>
+      <!-- 轨道位于实心山脊之后。沉没时圆盘仍保持不透明。 -->
+      <g class="orbit sun">
+        <ellipse class="halo" cx="219" cy="68" rx="92" ry="62" fill="url(#warm-halo)"/>
+        <circle cx="219" cy="68" r="21" fill="url(#sun-disc)"/>
+      </g>
+      <g class="orbit moon">
+        <circle class="halo" cx="219" cy="68" r="58" fill="url(#cool-halo)"/>
+        <use href="#crescent" fill="#fff4d4"/>
+      </g>
+      <g class="cloud" fill="none" stroke="#fff5ed" stroke-linecap="round" opacity=".78">
+        <path d="M133 63h29m-18-4h10m84 20h26m-13-4h20M54 94h30" stroke-width="1.5"/>
+      </g>
+      <g class="flock" fill="none" stroke="var(--bird)" stroke-width="1.5" stroke-linecap="round" opacity=".9">
+        <path d="M168 70q4-1 7 2 1-4 6-5m-1-11q5-1 8 2 2-5 8-6m-9 25q3-1 5 1 1-3 4-4"/>
+      </g>
+      <g data-scene="mist"><g id="art-mist">
       <path fill="var(--far)" d="m0 96 32-9 31 11 30-4 37 9 35-13 12 2 20-6 32 14 17-5 14 1 43-22 16 4 31-10 30 3v110H0Z"/>
       <path fill="var(--mid)" d="m0 97 43-5 27 8 18-1 26 8 39-6 24 3 32 9 47-11 22-11 10 3 33-10 23 4 36-14v105H0Z"/>
       <path fill="var(--near)" d="M0 88q34 5 65 17t90 13l54 9q35-13 62-14l52-13 57-9V206H0Z"/>
@@ -127,18 +162,10 @@
         <use href="#pine" x="362" y="78"/><use href="#pine" x="369" y="70"/>
         <use href="#pine" x="375" y="75"/><use href="#pine" x="380" y="67"/>
       </g>
-      <g fill="none" stroke="var(--bird)" stroke-width="1.5" stroke-linecap="round" opacity=".8">
-        <path d="M177 72q4-1 7 2 1-4 6-5m-1-11q5-1 8 2 2-5 8-6m-2 19q3-1 5 1 1-3 4-4"/>
-      </g>
       </g></g>
-      <g data-scene="jade"><g id="art-jade">
-        <circle cx="205" cy="65" r="21" fill="var(--sun)" opacity=".87"/>
+      <g data-scene="jade" transform="translate(0 16)"><g id="art-jade">
         <path fill="var(--far)" d="M0 72Q44 37 88 58T143 70Q169 56 193 75T247 66Q276 38 311 54T380 53V206H0Z"/>
         <path fill="var(--mid)" d="M0 54Q37 56 68 79T145 82Q180 69 212 86T277 78Q315 46 380 69V206H0Z"/>
-        <g fill="none" stroke="var(--sun)" stroke-linecap="round" opacity=".72">
-          <path stroke-width="2.5" d="M116 76h65m-32-4h24m48 8h69m-58 4h27M34 86h42"/>
-          <path d="M189 52h35m-9-3h28"/>
-        </g>
         <path fill="var(--near)" d="M0 71q62 15 92 18t80 12q50 13 103-3t105-24v132H0Z"/>
         <g fill="var(--near)">
           <use href="#fir-wood" x="-2" y="39"/><use href="#fir-wood" x="53" y="53"/>
@@ -146,56 +173,30 @@
           <use href="#fir-wood" x="235" y="60"/><use href="#fir-wood" x="274" y="52"/>
           <use href="#fir-wood" x="320" y="39"/><use href="#fir-wood" x="352" y="28"/>
         </g>
-        <path fill="none" stroke="var(--bird)" stroke-width="1.4" stroke-linecap="round" d="M172 54q4-1 7 2 1-4 6-5m44-9q4 0 5 2 1-3 5-4"/>
       </g></g>
-      <g data-scene="sky"><g id="art-sky">
-        <circle cx="226" cy="58" r="19" fill="var(--sun)"/>
+      <g data-scene="sky" transform="translate(0 14)"><g id="art-sky">
         <g fill="var(--far)">
-          <path d="M0 57q8-22 35-14a31 31 0 0 1 56 9q20-8 32 13H0ZM250 54q5-10 19-9a26 26 0 0 1 46-8q18-7 28 6t37 0v16H237Z"/>
+          <path d="M0 57q8-22 35-14a31 31 0 0 1 56 9q20-8 32 13H0ZM250 54q5-10 19-9a26 26 0 0 1 46-8q18-7 28 6t37 0v16H243Z"/>
           <path d="M112 84a28 28 0 0 1 48-16q18-8 32 6t43 8a30 30 0 0 1 42-2q18-26 42-12t61-9v147H0V79Z"/>
         </g>
         <path fill="var(--mid)" d="M0 73q19-12 41 5a32 32 0 0 1 52-4q15-6 31 11 22-15 50 3t69 6q24-20 54-12 18-21 39-12 13-22 44-24v160H0Z"/>
         <path fill="var(--near)" d="M0 83q12 8 26 4t37 6q21-11 44 0 9-10 39-6t49 17q36-22 71-7 37-21 72-10 29-15 42-11v130H0Z"/>
-        <g transform="translate(177 55) rotate(-14)">
-          <path fill="var(--bird)" d="M-1 2l27-7L5 8Z"/>
-          <path fill="var(--sun)" d="M0 0l26-5L7 4Z"/>
-          <path fill="var(--mid)" d="M7 4l19-9L12 7Z"/>
-          <path stroke="var(--bird)" opacity=".7" fill="none" stroke-width="1.4" stroke-dasharray="3 4" d="M-6 4q-25 9-27-5t15 6q-20 19-59 6"/>
-        </g>
       </g></g>
-      <g data-scene="sunset"><g id="art-sunset">
-        <circle cx="201" cy="67" r="25" fill="var(--sun)"/>
+      <g data-scene="sunset" transform="translate(0 26)"><g id="art-sunset">
         <path d="M0 48q31-1 75 22t97 5l49-5q32-7 54 0t45-9l60-14v159H0Z" fill="var(--far)"/>
         <path fill="var(--haze)" d="M151 75h97l-20 5-32 2 19 6 52 2 55 67H42l101-54 53-10-29-11 26-3Z"/>
         <path d="M0 60l61 7 53 15 50-2 28 6-30 6-26 13L0 158ZM380 44l-31 7-28 14-58 9-44 10 29 2 19 14 113 41Z" fill="var(--mid)"/>
-        <g stroke="var(--sun)" stroke-linecap="round" fill="none" opacity=".88">
-          <path d="M185 78h33m-23 2h11m-9 6h9m-6 9h24M130 55h41m-24-4h36m40 6h30m-18-4h8" stroke-width="1.7"/>
-        </g>
         <path d="M0 66l42 13 50 8 62 18 54 25 50-20 36-21 44-1 42-28v146H0Z" fill="var(--near)"/>
-        <path stroke="var(--bird)" stroke-width="1.6" stroke-linecap="round" fill="none" d="M151 67q6-2 9 2 2-6 9-6m62-18q4 0 5 2 1-3 5-4"/>
       </g></g>
-      <g data-scene="moonlight"><g id="art-moonlight">
-        <path fill="var(--sun)" d="M203 40a23 23 0 1 0 22 32 25 25 0 0 1-22-32Z"/>
-        <g fill="var(--bird)">
-          <use href="#glint" x="159" y="53"/><use href="#glint" x="228" y="34"/>
-          <use href="#glint" x="249" y="63"/><use href="#glint" x="41" y="79"/>
-          <use href="#glint" x="120" y="24"/><use href="#glint" x="331" y="48"/>
-          <path d="M175 30l1 3 3 1-3 1-1 3-1-3-3-1 3-1zM221 54l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
-          <circle cx="182" cy="53" r="1.4"/><circle cx="143" cy="67" r="1.3"/><circle cx="241" cy="21" r="1.4"/>
-          <circle cx="303" cy="33" r="1.5"/><circle cx="201" cy="19" r="1"/><circle cx="113" cy="42" r="1.2"/>
-          <circle cx="83" cy="33" r="1.4"/><circle cx="358" cy="66" r="1.3"/><circle cx="273" cy="44" r="1.1"/>
-        </g>
+      <g data-scene="moonlight" transform="translate(0 15)"><g id="art-moonlight">
         <path fill="var(--far)" d="M0 72q40-22 97-4t110 12 79-12 94-5v143H0Z"/>
         <path fill="var(--mid)" d="M0 59q55 8 103 30t100 5 96-8 81-26v146H0Z"/>
         <path fill="var(--near)" d="M0 84q88 23 151 20t100-7 68-8 61-15v132H0Z"/>
-        <path fill="none" stroke="var(--bird)" opacity=".63" d="M95 63Q160 24 273 30m-10 0 10 0" stroke-width=".7"/>
       </g></g>
-      <g data-scene="graphite"><g id="art-graphite">
-        <circle cx="200" cy="65" r="31" fill="var(--sun)"/>
+      <g data-scene="graphite" transform="translate(0 24)"><g id="art-graphite">
         <path d="m0 68 73-24 75 35 51-17 41 21 68-37 72 34v126H0Z" fill="var(--far)"/>
         <path d="m0 99 73-55-28 57 103-22 51-17-41 45 150-61-19 74 91-53v139H0Z" fill="var(--mid)"/>
         <path d="M0 69 110 91l48 16 72-27 59 40 91-53v139H0Z" fill="var(--near)"/>
-        <path d="M130 87l69-25 62 16M165 96l83-58m-72 66 68-47" stroke="var(--bird)" stroke-width=".9" fill="none" opacity=".7"/>
       </g></g>
       <path fill="url(#mist)" d="M0 94h380v112H0z"/>
     </svg>
@@ -211,6 +212,47 @@
         </svg>
         <span>Memo Flow</span>
       </div>
+      <button type="button" class="day-night" id="theme-toggle" aria-label="夜间模式" aria-pressed="false">
+        <svg viewBox="0 0 56 26" aria-hidden="true">
+          <defs>
+            <linearGradient id="day-sky" x2=".22" y2="1">
+              <stop stop-color="var(--day-top)"/><stop offset="1" stop-color="var(--day-low)"/>
+            </linearGradient>
+            <linearGradient id="night-sky" x2=".22" y2="1">
+              <stop stop-color="var(--night-top)"/><stop offset="1" stop-color="var(--night-low)"/>
+            </linearGradient>
+            <linearGradient id="switch-dusk" x2="0" y2="1">
+              <stop stop-color="var(--night-low)"/>
+              <stop offset="1" stop-color="var(--dusk-low)"/>
+            </linearGradient>
+            <linearGradient id="sunlight" x2="0" y2="1">
+              <stop stop-color="#fff39a"/><stop offset="1" stop-color="#ffb33d"/>
+            </linearGradient>
+          </defs>
+          <rect width="56" height="26" fill="url(#day-sky)"/>
+          <rect class="night-sky" width="56" height="26" fill="url(#night-sky)"/>
+          <rect class="twilight" width="56" height="26" fill="url(#switch-dusk)"/>
+          <g class="sun">
+            <circle cx="14" cy="13" r="11.6" fill="var(--dusk-low)" fill-opacity=".32"/>
+            <circle cx="14" cy="13" r="8.5" fill="url(#sunlight)" stroke="#fff9d8" stroke-width="1.15"/>
+          </g>
+          <g class="moon">
+            <circle cx="42" cy="13" r="11" fill="var(--moon-tint)" fill-opacity=".1"/>
+            <path fill="var(--moon-tint)" d="M45 4.6A9 9 0 1 0 50.4 16 6.55 6.55 0 1 1 45 4.6Z"/>
+          </g>
+          <g fill="#fff">
+            <path class="cloud high" opacity=".75" d="M37 10a3 3 0 0 1 3-3 4.6 4.6 0 0 1 9 1q3 0 3 2Z"/>
+            <path class="cloud low" d="M23 20a4 4 0 0 1 4-4 6 6 0 0 1 11-1q6 0 6 5Z"/>
+          </g>
+          <g fill="#fff">
+            <path class="star" d="M12 6q.5 4 4 4-3.5.3-4 4-.5-3.7-4-4 3.5-.2 4-4"/>
+            <path class="star" d="M24 13q.4 3 3 3-2.6.3-3 3-.4-2.7-3-3 2.6-.2 3-3"/>
+            <circle class="star" cx="21" cy="6" r="1"/>
+            <circle class="star" cx="15" cy="19" r=".9"/>
+            <circle class="star" cx="30" cy="9" r=".8"/>
+          </g>
+        </svg>
+      </button>
       <button class="icon-btn" id="data-menu" aria-label="外观、设置与指南" title="外观、设置与指南" aria-expanded="false" aria-controls="data-panel"><svg><use href="#more"/></svg></button>
       <button class="icon-btn" id="mini-toggle" hidden title="切换极简模式（Ctrl + M）" aria-label="切换极简模式"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="11" y="7" width="8" height="6" rx="1" fill="currentColor"/></svg></button>
       <button class="icon-btn" id="window-pin" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false"><svg><use href="#pin"/></svg></button>
@@ -297,11 +339,6 @@
       </div>
     </footer>
     <section id="data-panel" class="popup" hidden aria-label="外观、设置与指南">
-      <div id="modes" role="group" aria-label="外观模式">
-        <button data-mode="system">跟随系统</button>
-        <button data-mode="light">浅色</button>
-        <button data-mode="dark">深色</button>
-      </div>
       <button id="appearance-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c3 0 0-4 3-5h3c5 0 3-13-6-13Z"/><circle cx="7" cy="12" r=".9"/><circle cx="10" cy="8" r=".9"/><circle cx="15" cy="9" r=".9"/></svg>外观与显示</button>
       <button id="desktop-open" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></svg>桌面与快捷键</button>
       <button id="guide-open" aria-haspopup="dialog" title="使用指南与快捷键（F1）"><svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>使用指南与快捷键</button>
@@ -463,11 +500,6 @@
       <button class="icon-btn" id="appearance-close" aria-label="关闭外观设置" title="关闭（Esc）" autofocus><svg><use href="#close"/></svg></button>
     </div>
     <div class="appearance-body">
-      <div class="setting-row"><strong>外观模式</strong>
-        <div id="appearance-modes" class="segments" role="group" aria-label="外观模式">
-          <button data-mode="system">跟随系统</button><button data-mode="light">浅色</button><button data-mode="dark">深色</button>
-        </div>
-      </div>
       <h3>主题风格</h3>
       <div id="palette-options" role="group" aria-label="主题风格"></div>
       <div class="opacity-row">

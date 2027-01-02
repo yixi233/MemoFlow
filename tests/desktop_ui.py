@@ -1058,6 +1058,10 @@ with sync_playwright() as p:
         click("#appearance-open")
         assert loc("#appearance-dialog").is_visible() and (not has_desktop or guards[-1][1])
 
+    def track_colors():
+        return ev("""() => ['day-sky','night-sky','switch-dusk'].map(id=>
+          [...document.querySelectorAll('#theme-toggle #'+id+' stop')].map(s=>getComputedStyle(s).stopColor).join('/'))""")
+
     def fits(selector):
         bad = ev("""s=>[...document.querySelectorAll(s)].filter(el=>el.scrollWidth>el.clientWidth+1)
             .map(el=>[el.id||el.className,el.scrollWidth,el.clientWidth])""",selector)
@@ -1071,24 +1075,33 @@ with sync_playwright() as p:
     assert loc("#palette-options button").count()==6 and loc("#opacity-note").is_hidden()
     assert loc(".appearance-body").evaluate("e=>e.scrollHeight===e.clientHeight")
     demo("01-appearance-dialog")
+    tracks = {}
     for mode in ["dark","light"]:
-        click("#appearance-modes [data-mode="+mode+"]")
-        assert loc("#modes [aria-pressed=true]").get_attribute("data-mode")==mode
+        assert not loc("#modes,#appearance-modes,[data-mode]").count()
+        key("Escape")
+        click("#theme-toggle")
+        wait(430)
+        assert api.get_appearance()["theme"]==mode
+        settings()
         for palette in palettes:
             click("[data-swatch="+palette+"]")
             assert ev("document.documentElement.dataset.palette")==palette
+            colors = track_colors()
+            assert len(set(colors))==3 and "rgb(0, 0, 0)" not in str(colors)
+            assert tracks.setdefault(palette,colors)==colors
             assert ev("""[...document.querySelectorAll('.landscape [data-scene]')]
                 .filter(el=>getComputedStyle(el).display!=='none').map(el=>el.dataset.scene)""")==[palette]
             assert ev("getComputedStyle(document.querySelector('.landscape')).pointerEvents")== "none"
             assert api.get_appearance()["palette"]==palette
             assert ev("getComputedStyle(document.documentElement).getPropertyValue('--base').trim().toUpperCase()")==window_color(mode,palette)
+    assert all(len({colors[i] for colors in tracks.values()})==6 for i in range(3))
     key("Escape")
-    click("#data-menu")
-    click("#modes [data-mode=system]")
+    api.set_theme("system")
+    cold_load()
     page.emulate_media(color_scheme="dark")
     wait(270)
     assert ev("document.documentElement.dataset.appearance")=="dark"
-    assert loc("#appearance-modes [aria-pressed=true]").get_attribute("data-mode")=="system"
+    assert api.get_appearance()["theme"]=="system"
     page.emulate_media(color_scheme="light")
     wait(270)
     assert ev("document.documentElement.dataset.appearance")=="light"
@@ -1096,7 +1109,7 @@ with sync_playwright() as p:
         click("#data-menu")
     click("#appearance-open")
     assert guards[-1][1]
-    print("PASS six SVG landscapes in both modes, dialog guard, menu sync and OS updates")
+    print("PASS six SVG landscapes in both modes, dialog guard, removed mode controls and legacy OS updates")
 
     slider = loc("#opacity-range")
     slider.evaluate("e=>{for(const n of [88,80,78]){e.value=n;e.dispatchEvent(new Event('input'))}}")
@@ -1138,8 +1151,9 @@ with sync_playwright() as p:
 
     page.set_viewport_size({"width":320,"height":420})
     for theme in ["dark","light"]:
+        click("#theme-toggle")
+        assert ev("document.documentElement.dataset.appearance")==theme
         settings()
-        click("#appearance-modes [data-mode="+theme+"]")
         fits("html,#app,#appearance-dialog,.appearance-body,#palette-options,.segments,.opacity-row")
         key("Escape")
         click("#items .card summary")
@@ -1155,7 +1169,7 @@ with sync_playwright() as p:
         click("[data-pref="+pref+"]")
     page.emulate_media(reduced_motion="reduce")
     wait(100)
-    assert ev("Appearance.reduced()") and guards[-1][2]
+    assert not ev("Appearance.reduced()") and not guards[-1][2]
     page.emulate_media(reduced_motion="no-preference")
     wait(100)
     assert not ev("Appearance.reduced()")
@@ -1801,6 +1815,222 @@ with sync_playwright() as p:
     assert loc("#items .repeat-badge").inner_text()=="每周 2/3"
     assert not errors,errors
     print("PASS weekly progress, focused mini, period advance and undo")
+
+    patch_db = Database(Path(tmp.name)/"day-night"/"memo_flow.db")
+    api = MemoAPI(patch_db)
+    state.update(DEFAULTS, registered=DEFAULTS["hotkey"], error="")
+    api.set_theme("light")
+    api.add_item(1,"分类归属不变")
+    custom = api.add_category("学习")
+    page.set_viewport_size({"width":320,"height":420})
+    cold_load()
+    def nav_drag(start,end):
+        a,z = [loc(".chip").nth(i).bounding_box() for i in (start,end)]
+        mouse.move(a["x"]+a["width"]/2,a["y"]+18)
+        mouse.down()
+        mouse.move(z["x"]+z["width"]/2,z["y"]+18,steps=10)
+        loc(".chip-insertion").wait_for()
+    nav_drag(1,2)
+    mouse.move(149,61)
+    mouse.up()
+    wait(220)
+    order([1,2,3,4,custom])
+    assert loc("#memo-tab").get_attribute("aria-pressed")=="true"
+    nav_drag(1,2)
+    key("Escape")
+    mouse.up()
+    order([1,2,3,4,custom])
+    assert loc(".chip[aria-pressed=true]").get_attribute("data-id")=="1"
+    nav_drag(1,2)
+    mouse.up()
+    wait(350)
+    order([1,3,2,4,custom])
+    assert loc(".chip[aria-pressed=true]").get_attribute("data-id")=="1"
+    click("#items .more")
+    click("#items [data-action=move]")
+    assert loc("#destinations button").evaluate_all("els=>els.map(e=>+e.dataset.id)")==[3,2,4,custom]
+    key("Escape")
+    loc(".chip").last.scroll_into_view_if_needed()
+    nav_drag(4,2)
+    mouse.up()
+    wait(350)
+    order([1,3,custom,2,4])
+    cold_load()
+    order([1,3,custom,2,4])
+    loc(".chip").nth(2).focus()
+    key("Alt+ArrowLeft")
+    wait(260)
+    order([1,custom,3,2,4])
+    click(".chip:nth-child(2)")
+    assert loc(".chip[aria-pressed=true]").get_attribute("data-id")==str(custom)
+    print("PASS navigation drag, cancel, active chip, move destinations, reload and keyboard")
+
+    def check_mode(mode):
+        ev("Appearance.flush()")
+        page.wait_for_function("!document.documentElement.classList.contains('theme-transitioning')")
+        assert api.get_appearance()["theme"]==mode
+        assert ev("document.documentElement.dataset.appearance")==mode
+        assert not loc("#modes,#appearance-modes,[data-mode],.theme-transitioning").count()
+        assert loc(".day-night").count()==1
+        assert loc("#theme-toggle").get_attribute("aria-pressed")==str(mode=="dark").lower()
+    fits("html,#app,.titlebar")
+    click("#theme-toggle")
+    check_mode("dark")
+    ev("for(let i=0;i<15;i++) document.querySelector('#theme-toggle').click()")
+    check_mode("light")
+    cold_load()
+    check_mode("light")
+    key("Control+m")
+    fit_mini()
+    click("#mini-head #theme-toggle")
+    check_mode("dark")
+    fits("#mini-head")
+    click("#mini-back")
+    page.set_viewport_size({"width":320,"height":420})
+    page.emulate_media(reduced_motion="reduce")
+    click("#theme-toggle")
+    assert loc(".theme-transitioning").count()==1
+    check_mode("light")
+    assert ev("document.querySelector('.day-night').getAnimations({subtree:true}).length")==0
+    page.emulate_media(reduced_motion="no-preference")
+    assert not loc(".theme-transitioning").count()
+    click("#theme-toggle")
+    check_mode("dark")
+    cold_load()
+    check_mode("dark")
+    assert not errors,errors
+    print("PASS day/night rapid clicks, persistence, single entry, mini sync and reduced motion")
+
+    # 0.9.2 · 真实拖动、切换与界面截图共用一套数据。
+    api = MemoAPI(Database(Path(tmp.name)/"sky"/"memo_flow.db"))
+    api.set_theme("light")
+    today = date.today()
+    api.add_item(1,"去河边骑一圈","trip")
+    api.add_item(1,"试试新到的咖啡豆","coffee")
+    api.add_item(1,"给窗台的薄荷浇水","home",repeat=dict(kind="weekly",target=2))
+    book = api.add_item(1,"整理本周的读书笔记","book",today.isoformat())
+    step = api.add_step(book,"摘录喜欢的段落")["steps"][0]
+    api.add_step(book,"写下阅读感想")
+    api.toggle_step(book,step["id"])
+    api.add_item(2,"提交项目周报","case")
+    api.add_item(3,"去花店买一束郁金香","cart")
+    api.add_item(3,"预约周末的展览","pen")
+    page.set_viewport_size({"width":416,"height":620})
+    cold_load()
+    def sky_shot(name):
+        folder = os.environ.get("MEMOFLOW_SKY_SHOTS")
+        if folder:
+            page.screenshot(path=str(Path(folder)/(name+".png")))
+    nav_drag(2,1)
+    assert guards[-1][1]
+    wait(230)
+    mouse.up()
+    wait(340)
+    order([1,3,2,4])
+    mouse.move(1,1)
+    ev("document.activeElement.blur()")
+    wait(200)
+    sky_shot("01-day")
+    box = loc("#theme-toggle").bounding_box()
+    def frame():
+        return ev("""() => {
+            const el = s=>document.querySelector(s);
+            const y = s=>el(s).getBoundingClientRect().top;
+            const opacity = s=>Number(getComputedStyle(el(s)).opacity);
+            return {sun:y('.orbit.sun circle'),moon:y('.orbit.moon use'),
+                    smallSun:y('#theme-toggle .sun'),smallMoon:y('#theme-toggle .moon'),
+                    dusk:opacity('.landscape .twilight'),stars:[...document.querySelectorAll('.constellation .star')]
+                      .map(e=>Number(getComputedStyle(e).opacity)),birds:opacity('.flock')};
+        }""")
+    day = frame()
+    assert not any(day["stars"]) and day["birds"]>.8
+    ev("document.querySelector('#theme-toggle').click()")
+    assert loc("html.theme-transitioning").count()==1
+    assert ev("getComputedStyle(document.querySelector('.face')).transitionDuration")=="0.8s"
+    wait(200)
+    sinking = frame()
+    assert day["sun"]+3<sinking["sun"]<day["sun"]+60 and abs(day["moon"]-sinking["moon"])<1, sinking
+    assert sinking["smallSun"]>day["smallSun"]+2
+    # 按真实过渡时间暂驻合成帧，避免截图编码耗时改变月牙露出高度。
+    stamp = ev("""async () => {
+      const sky = document.querySelector('.landscape .twilight').getAnimations()[0];
+      while (sky.currentTime < 505) await new Promise(requestAnimationFrame);
+      window.skyFrame = document.getAnimations().filter(a=>a.playState==='running');
+      window.skyFrame.forEach(a=>a.pause());
+      return sky.currentTime;
+    }""")
+    mid = frame()
+    print("SKY",stamp,mid)
+    sky_shot("02-transition-mid")
+    ev("window.skyFrame.forEach(a=>a.play());delete window.skyFrame")
+    check_mode("dark")
+    page.wait_for_function("document.querySelector('.landscape .twilight').getAnimations().length===0")
+    night = frame()
+    print("NIGHT",night)
+    sky_shot("03-night")
+    assert 480<=stamp<=620 and mid["dusk"]>.7 and mid["birds"]<.01
+    assert night["sun"]-day["sun"]>50 and night["moon"]+8<mid["moon"]<day["moon"]-5
+    assert night["smallMoon"]<mid["smallMoon"]<day["smallMoon"]
+    assert mid["stars"][0]>0 and mid["stars"][-1]==0
+    assert all(v>.6 for v in night["stars"]) and night["birds"]==0 and night["dusk"]==0
+    assert box==loc("#theme-toggle").bounding_box()
+    api.set_focus(book,True)
+    api.set_focus(api.get_view()["items"][1]["id"],True)
+    key("Control+m")
+    fit_mini()
+    wait(250)
+    sky_shot("04-mini-night")
+    click("#mini-back")
+    page.set_viewport_size({"width":416,"height":620})
+    wait(210)
+    ev("document.querySelector('#theme-toggle').click()")
+    wait(200)
+    assert frame()["moon"]>night["moon"]+3
+    loc("#quick-input").fill("切换期间仍可编辑")
+    assert loc("#quick-input").input_value()=="切换期间仍可编辑"
+    loc("#quick-input").fill("")
+    check_mode("light")
+    assert abs(frame()["sun"]-day["sun"])<1
+    ev("document.querySelector('#theme-toggle').click()")
+    wait(525)
+    before = frame()
+    ev("document.querySelector('#theme-toggle').click()")
+    assert abs(frame()["moon"]-before["moon"])<10
+    check_mode("light")
+    ev("document.querySelector('#theme-toggle').click()")
+    check_mode("dark")
+    for i in range(6):
+        ev("document.querySelector('#theme-toggle').click()")
+        wait(56)
+    check_mode("dark")
+    settings()
+    assert not loc("[data-mode],#modes,#appearance-modes").count()
+    assert loc("#palette-options button").count()==6
+    key("Escape")
+    assert not errors,errors
+    print("PASS sky switch intermediate frame, cleanup, rapid reversal, settings and navigation guard")
+    for palette in ("mist","jade","sky","sunset","moonlight","graphite"):
+        api.set_appearance("palette",palette)
+        cold_load()
+        assert frame()["moon"]<frame()["sun"]-45
+        colors = track_colors()
+        key("Control+m")
+        fit_mini()
+        assert loc("#mini-head #theme-toggle").count()==1 and track_colors()==colors
+        click("#mini-back")
+        page.set_viewport_size({"width":416,"height":620})
+        wait(250)
+        ev("document.querySelector('#theme-toggle').click()")
+        wait(250)
+        page.emulate_media(reduced_motion="reduce")
+        assert loc(".theme-transitioning").count()==1
+        check_mode("light")
+        assert frame()["sun"]<frame()["moon"]-45 and frame()["dusk"]==0
+        ev("document.querySelector('#theme-toggle').click()")
+        check_mode("dark")
+        page.emulate_media(reduced_motion="no-preference")
+    assert not errors,errors
+    print("PASS six palettes, independent animation during handoff and steady sky")
 
     b.close()
 tmp.cleanup()

@@ -40,9 +40,7 @@
 }
 .desktop-switches button { white-space: normal; gap: 10px; }
 .desktop-switches span { min-width: 0; }
-@media (prefers-reduced-motion:reduce) {
-  .desktop-switches i, .desktop-switches i::after { transition: none; }
-}
+
 @media (max-width:350px) {
   #desktop-dialog { padding: 14px; }
   #key-choice { max-width: 166px; }

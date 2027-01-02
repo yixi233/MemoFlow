@@ -150,7 +150,7 @@ class MemoAPI:
             categories = [dict(r) for r in db.execute("""
                 SELECT c.*, (SELECT count(*) FROM items i WHERE i.category_id=c.id
                    AND i.status='active' AND i.deleted_at IS NULL) AS count
-                FROM categories c ORDER BY c.sort_order,c.id""")]
+                FROM categories c ORDER BY c.sort_order ASC,c.id ASC""")]
             if category_id not in {c["id"] for c in categories}:
                 category_id = categories[0]["id"]
             day = focus.local_day()
@@ -234,14 +234,14 @@ class MemoAPI:
             self.preview_opacity(state["opacity"])
         return state
 
-    def reorder_categories(self, ordered_ids):
+    def reorder_categories(self, category_ids):
         with self._db.connect(write=True) as db:
             current = {row[0] for row in db.execute("SELECT id FROM categories")}
-            if (not isinstance(ordered_ids, list) or not ordered_ids
-                    or not all(type(i) is int for i in ordered_ids)
-                    or len(ordered_ids) != len(current) or set(ordered_ids) != current):
+            if (not isinstance(category_ids, list) or not category_ids
+                    or not all(type(i) is int for i in category_ids)
+                    or len(category_ids) != len(current) or set(category_ids) != current):
                 raise ValueError("分类列表已变化或顺序无效，请刷新后重试")
-            db.executemany("UPDATE categories SET sort_order=? WHERE id=?", enumerate(ordered_ids))
+            db.executemany("UPDATE categories SET sort_order=? WHERE id=?", enumerate(category_ids))
 
     @staticmethod
     def _unique_name(db, name, exclude=None):

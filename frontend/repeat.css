@@ -81,6 +81,4 @@
   .repeat-footer { padding-top:8px }
   #repeat-panel button[type=button],#schedule-mode button { height:28px }
 }
-@media (prefers-reduced-motion:no-preference) {
-  #repeat-panel,.recommendations { animation:today-in .18s ease-out }
-}
+#repeat-panel,.recommendations { animation:today-in .18s ease-out }

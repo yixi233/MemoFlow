@@ -86,7 +86,5 @@
   .guide-keys > div:first-child { flex-wrap: wrap; }
   .guide-keys > div:first-child dd { margin-left: auto; }
 }
-@media (prefers-reduced-motion:no-preference) {
-  #guide-dialog[open] { animation: guide-show 165ms ease-out; }
-  @keyframes guide-show { from { opacity: 0; transform: translateY(5px); } }
-}
+#guide-dialog[open] { animation: guide-show 165ms ease-out; }
+@keyframes guide-show { from { opacity: 0; transform: translateY(5px); } }

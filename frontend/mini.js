@@ -106,6 +106,9 @@ function bindMini({api,desktop,change,context,record,switchMode,message,report})
   $('#mini-pin').onclick = ()=>$('#window-pin').click();
   function show(enabled) {
     last = '';
+    const anchor = enabled ? $('#mini-pin') : $('#data-menu');
+    const toggle = $('#theme-toggle');
+    if (toggle.nextElementSibling!==anchor) anchor.before(toggle);
     $('#app').classList.toggle('mini',enabled);
     panel.hidden = !enabled;
     close();

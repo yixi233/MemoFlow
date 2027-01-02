@@ -69,10 +69,8 @@
   rotate: -45deg; margin: 0 0 3px 2px; flex: none;
 }
 #undo-bar.celebrate #progress { background: #8aebc6; }
-@media (prefers-reduced-motion: no-preference) {
-  #undo-bar.celebrate::before { animation: complete-tick .32s ease-out; }
-  @keyframes complete-tick { from { scale: .3; opacity: 0; } 70% { scale: 1.15; } }
-}
+#undo-bar.celebrate::before { animation: complete-tick .32s ease-out; }
+@keyframes complete-tick { from { scale: .3; opacity: 0; } 70% { scale: 1.15; } }
 @media (max-width: 365px) {
   .edit-tools { gap: 3px; }
   .edit-tools button { padding-inline: 4px; }
@@ -97,11 +95,9 @@
   border-color: color-mix(in srgb,var(--accent) 55%,transparent);
   border-radius: calc(var(--radius) + 4px);
 }
-@media (prefers-reduced-motion: no-preference) {
-  #items .card { transition: box-shadow 140ms ease, transform 140ms ease; }
-  #items .sorting { transform: translateY(-2px); }
-  #items.reordering .card:not(.sorting) { transition: translate 145ms ease-out; }
-}
+#items .card { transition: box-shadow 140ms ease, transform 140ms ease; }
+#items .sorting { transform: translateY(-2px); }
+#items.reordering .card:not(.sorting) { transition: translate 145ms ease-out; }
 
 #gesture-hint { gap: clamp(10px,4vw,20px); }
 #gesture-hint .hold-hint {

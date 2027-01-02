@@ -214,9 +214,7 @@ h1 { font-size: 26px; font-weight: 700; letter-spacing: .5px; }
 #natural-preview button:hover { background: color-mix(in srgb, var(--tone) 15%, var(--solid)); }
 #natural-preview span { overflow: hidden; text-overflow: ellipsis; }
 #natural-preview button svg { width: 13px; height: 13px; opacity: .82; stroke-width: 2; }
-@media (prefers-reduced-motion: no-preference) {
-  #natural-preview button { animation: hint-in 150ms ease-out; }
-}
+#natural-preview button { animation: hint-in 150ms ease-out; }
 @keyframes hint-in { from { opacity: 0; translate: 0 -3px; } }
 #archive-caption { font-size: 12px; padding: 8px var(--pad); color: var(--sub); background: var(--glass); }
 
@@ -392,9 +390,7 @@ dialog form button { height: 36px; padding: 0 15px; }
 #confirm-dialog form { justify-content: flex-end; }
 #confirm-dialog [value="cancel"] { background: var(--field); }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
-}
+
 
 
 /* 滑动时锁定水平方向，保留纵向滚动和备注选择。 */
@@ -556,9 +552,6 @@ details:not([open]) .content {
 }
 .switching .landscape * { transition: fill 200ms, stroke 200ms, stop-color 200ms; }
 #data-panel { width: min(248px, 94vw); padding: 9px; }
-#modes { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 2px; padding: 3px; background: var(--field); border-radius: 12px; margin-bottom: 5px; }
-#data-panel #modes button { padding: 7px 0; color: var(--sub); justify-content: center; font-size: 12px; border: none; border-radius: 9px; }
-#data-panel #modes button[aria-pressed=true] { color: white; background: var(--brand); font-weight: 600; box-shadow: var(--shadow); }
 .title-input { display: none; }
 [data-view=active] details[open] .content { display: none; }
 [data-view=active] details[open] summary { min-height: 0; padding: 0 0 9px; }

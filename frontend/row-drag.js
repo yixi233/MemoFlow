@@ -99,3 +99,106 @@ function bindCategoryOrder(dialog,locked,save) {
     reorder(row,Array.from(rows.children).indexOf(row)+(e.key==='ArrowUp'?-1:1));
   });
 }
+
+// 导航只操作真实分类。拖动时保留 DOM 顺序，松手并成功写库后统一重绘。
+function bindChipOrder(list,locked,save) {
+  let drag, frame, suppress = false;
+  function commit(chip,to,keyboard=false) {
+    const ids = Array.from(list.querySelectorAll('.chip'),el=>Number(el.dataset.id));
+    const id = Number(chip.dataset.id), from = ids.indexOf(id);
+    if (from<0 || to<0 || to>=ids.length || from===to || locked()) return;
+    ids.splice(from,1);
+    ids.splice(to,0,id);
+    save(ids,id,keyboard);
+  }
+  list.addEventListener('keydown',e=>{
+    if (!e.altKey || !['ArrowLeft','ArrowRight'].includes(e.key) || drag) return;
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    e.preventDefault();
+    commit(chip,[...list.children].indexOf(chip)+(e.key==='ArrowLeft'?-1:1),true);
+  });
+  function position() {
+    const d = drag;
+    const delta = d.x-d.origin+list.scrollLeft-d.scroll;
+    const to = Math.max(0,Math.min(d.nodes.length-1,d.from+Math.round(delta/d.pitch)));
+    d.chip.style.transform = 'translateX('+delta+'px) scale(.94)';
+    if (d.to===to) return;
+    d.to = to;
+    d.nodes.forEach((el,i)=>{
+      if (el===d.chip) return;
+      const shift = i>d.from && i<=to ? -1 : i<d.from && i>=to ? 1 : 0;
+      el.style.transform = 'translateX('+shift*d.pitch+'px)';
+    });
+    d.marker.style.left = (to*d.pitch+(to>d.from ? d.width-3 : 0))+'px';
+  }
+  function scroll() {
+    const d = drag;
+    if (!d.chip.isConnected || !list.clientWidth) return finish();
+    const box = list.getBoundingClientRect();
+    const speed = Math.max(0,d.x-box.right+24)-Math.max(0,box.left+24-d.x);
+    if (speed) {
+      list.scrollLeft = Math.min(d.max,list.scrollLeft+Math.max(-8,Math.min(8,speed*.32)));
+      position();
+    }
+    frame = requestAnimationFrame(scroll);
+  }
+  function finish(drop=false) {
+    const d = drag;
+    if (!d) return;
+    drag = null;
+    cancelAnimationFrame(frame);
+    if (d.chip.hasPointerCapture(d.id)) d.chip.releasePointerCapture(d.id);
+    if (!d.marker) return;
+    d.marker.remove();
+    list.classList.remove('dragging');
+    d.chip.classList.remove('chip-lift');
+    d.nodes.forEach(el=>el.style.removeProperty('transform'));
+    suppress = true;
+    if (drop) commit(d.chip,d.to);
+  }
+  list.addEventListener('pointerdown',e=>{
+    suppress = false;
+    const chip = e.target.closest('.chip');
+    if (!chip || drag || locked() || e.button || !e.isPrimary) return;
+    const nodes = [...list.children];
+    const width = chip.getBoundingClientRect().width;
+    drag = {chip,nodes,from:nodes.indexOf(chip),id:e.pointerId,origin:e.clientX,
+      scroll:list.scrollLeft,max:list.scrollWidth-list.clientWidth,width,
+      pitch:width+parseFloat(getComputedStyle(list).columnGap)};
+    chip.setPointerCapture(e.pointerId);
+  });
+  list.addEventListener('pointermove',e=>{
+    if (drag?.id!==e.pointerId) return;
+    if (!(e.buttons&1)) return finish();
+    drag.x = e.clientX;
+    if (!drag.marker) {
+      if (Math.abs(drag.x-drag.origin)<7) return;
+      list.classList.add('dragging');
+      drag.chip.classList.add('chip-lift');
+      drag.marker = document.createElement('i');
+      drag.marker.className = 'chip-insertion';
+      list.append(drag.marker);
+      frame = requestAnimationFrame(scroll);
+    }
+    position();
+  });
+  list.addEventListener('click',e=>{
+    if (suppress && e.detail) { e.preventDefault(); e.stopImmediatePropagation(); }
+  },true);
+  list.addEventListener('pointerup',e=>{
+    if (drag?.id!==e.pointerId) return;
+    const box = list.getBoundingClientRect();
+    // 横向越界仍可滚到首尾；纵向放到聚合视图或卡片区则取消。
+    finish(e.clientY>=box.top && e.clientY<=box.bottom);
+  });
+  for (const name of ['pointercancel','lostpointercapture'])
+    list.addEventListener(name,e=>{ if (drag?.id===e.pointerId) finish(); });
+  for (const name of ['blur','resize']) window.addEventListener(name,()=>finish());
+  window.addEventListener('keydown',e=>{
+    if (!drag || e.key!=='Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    finish();
+  },true);
+}

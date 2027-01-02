@@ -16,6 +16,47 @@ from backend.exports import snapshot
 from backend.onboarding import read_onboarding, mark, seed_starters
 
 
+class SkyTests(unittest.TestCase):
+    frontend = Path(__file__).resolve().parents[1] / "frontend"
+
+    def test_landscape_occlusion_order_and_offline_resources(self):
+        from xml.etree import ElementTree
+        source = (self.frontend / "index.html").read_text(encoding="utf8")
+        start = source.index('<svg class="landscape"')
+        sky = ElementTree.fromstring(source[start:source.index("</svg>",start)+6])
+        layers = [el.get("class") for el in sky]
+        order = ["night-sky","twilight","constellation","orbit sun","orbit moon","cloud","flock"]
+        self.assertEqual([x for x in layers if x in order],order)
+        scenes = [i for i,el in enumerate(sky) if el.get("data-scene")]
+        self.assertEqual(len(scenes),6)
+        self.assertGreater(min(scenes),layers.index("flock"))
+        stars = sky.find("g[@class='constellation']")
+        self.assertTrue(6 <= len(stars) <= 10)
+        self.assertIn(len(stars.findall("use")),(2,3))
+        self.assertIsNotNone(sky.find("g[@class='orbit moon']/use[@href='#crescent']"))
+        self.assertFalse(any(el.tag=="feGaussianBlur" or not el.get("href","#").startswith("#")
+                             for el in sky.iter()))
+        for i in scenes:
+            self.assertIsNotNone(sky[i].find(".//path[@fill='var(--far)']") if sky[i].get("data-scene")!="sky"
+                                 else sky[i].find(".//g[@fill='var(--far)']"))
+
+    def test_sky_timeline_budget(self):
+        import re
+        css = (self.frontend / "sky-switch.css").read_text(encoding="utf8")
+        js = (self.frontend / "appearance.js").read_text(encoding="utf8")
+        end = int(re.search(r"setTimeout\(settle,(\d+)\)",js)[1])
+        self.assertEqual(end,1180)
+        duration = int(re.search(r"transition-duration:(\d+)ms",css)[1])
+        self.assertTrue(750<=duration<=850)
+        for name,delay in (("sun",320),("moon",340)):
+            pattern = r"transform (\d+)ms var\(--rise\) var\(--"+name+r"-wait,(\d+)ms\)"
+            travel,wait = map(int,re.search(pattern,css).groups())
+            self.assertEqual(wait,delay)
+            self.assertEqual(travel+wait,1050)
+            self.assertLess(travel+wait,end)
+        self.assertNotIn("prefers-reduced-motion",css)
+
+
 class MemoTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -224,6 +265,94 @@ class MemoTests(unittest.TestCase):
         f.Show.assert_called_once()
         self.assertFalse(d._silent_start)
         self.assertAlmostEqual(f.Opacity, .77)
+
+    def unordered_database(self, version):
+        path = self.folder / f"unordered-{version}.db"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript(SCHEMA.replace(",\n    sort_order INTEGER NOT NULL DEFAULT 0", "", 1))
+            db.execute(f"PRAGMA user_version={version}")
+            db.executemany("INSERT INTO categories(id,system_key,name) VALUES (?,?,?)",
+                           [(8,"idea","闪念"), (12,"work","正事"), (4,"life","生活"),
+                            (18,"later","以后再说"), (6,None,"旧分类")])
+            db.execute("INSERT INTO items(category_id,content,created_at,updated_at) VALUES(6,'旧记录',?,?)",
+                       (utc_now(),utc_now()))
+        return path
+
+    def test_missing_category_order_migrates_once(self):
+        for version in (1,3):
+            path = self.unordered_database(version)
+            db = Database(path)
+            data = snapshot(db)
+            self.assertEqual(data["schema_version"],3)
+            self.assertEqual([c["id"] for c in data["categories"]],[4,6,8,12,18])
+            self.assertEqual([c["sort_order"] for c in data["categories"]],list(range(5)))
+            self.assertEqual(data["items"][0]["category_id"],6)
+            ids = [18,6,12,8,4]
+            MemoAPI(db).reorder_categories(category_ids=ids)
+            self.assertEqual([c["id"] for c in snapshot(Database(path))["categories"]],ids)
+        backups = list(self.folder.glob("memo_flow-before-*.db"))
+        self.assertEqual(len(backups),2)
+        for path in backups:
+            with closing(sqlite3.connect(path)) as old:
+                self.assertEqual(old.execute("PRAGMA quick_check").fetchone()[0],"ok")
+                self.assertNotIn("sort_order",[r[1] for r in old.execute("PRAGMA table_info(categories)")])
+
+    def test_missing_category_order_failure_is_atomic(self):
+        path = self.unordered_database(3)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("""CREATE TRIGGER fail_order BEFORE UPDATE ON categories WHEN NEW.id=8
+                         BEGIN SELECT RAISE(ABORT,'stop'); END""")
+        before = path.read_bytes()
+        with patch.object(Database,"_backup",return_value=None),self.assertRaises(RuntimeError):
+            Database(path)
+        self.assertEqual(path.read_bytes(),before)
+        with self.assertRaises(sqlite3.IntegrityError):
+            Database(path)
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_legacy_json_category_array_order(self):
+        self.api.add_category("保留分类")
+        self.api.add_item(5,"旧备份内容")
+        for version in (1,2,3):
+            data = snapshot(self.db)
+            data["schema_version"] = version
+            data["categories"].reverse()
+            ids = [c["id"] for c in data["categories"]]
+            for cat in data["categories"]:
+                del cat["sort_order"]
+            self.api.confirm_import(self.select_json(data)["token"],False)
+            saved = snapshot(self.db)
+            self.assertEqual([c["id"] for c in saved["categories"]],ids)
+            self.assertEqual([c["sort_order"] for c in saved["categories"]],list(range(5)))
+            self.assertEqual(saved["items"],data["items"])
+
+    def test_v091_cold_start_no_schema_or_preference_write(self):
+        # 沿用 0.9.1 实际字段与 v3 快照，不存在独立的分类配置项。
+        self.api.add_item(2,"读书",repeat=dict(kind="weekly",target=3))
+        self.api.reorder_categories([3,2,4,1])
+        config = self.folder / "appearance.json"
+        config.write_bytes(b'{"theme":"system","palette":"jade"}')
+        before = self.path.read_bytes(), config.read_bytes()
+        again = MemoAPI(Database(self.path))
+        self.assertEqual(again.get_appearance()["theme"],"system")
+        self.assertEqual([c["id"] for c in again.get_view()["categories"]],[3,2,4,1])
+        self.assertEqual(again.get_view(2)["items"][0]["repeat"]["target"],3)
+        self.assertEqual((self.path.read_bytes(),config.read_bytes()),before)
+        self.assertFalse(list(self.folder.glob("memo_flow-before-*.db")))
+
+    def test_category_order_lifecycle_and_reset(self):
+        study = self.api.add_category("学习")
+        self.api.reorder_categories([3,study,1,4,2])
+        later = self.api.add_category("出行")
+        self.api.delete_category(study)
+        expected = [3,1,4,2,later]
+        data = snapshot(self.db)
+        self.assertEqual([c["id"] for c in data["categories"]],expected)
+        self.api.confirm_reset(self.api.prepare_reset()["token"],False)
+        self.assertEqual([c["system_key"] for c in self.api.get_view()["categories"]],[k for k,_ in DEFAULTS])
+        self.api.confirm_import(self.select_json(data)["token"],False)
+        self.assertEqual(snapshot(self.db)["categories"],data["categories"])
+        self.assertEqual([c["id"] for c in MemoAPI(Database(self.path)).get_view()["categories"]],expected)
 
     def test_category_order_persistent_and_snapshot(self):
         from backend.restore import validate,replace_snapshot

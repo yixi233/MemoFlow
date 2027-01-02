@@ -9,7 +9,7 @@ import re
 import webview
 
 from .db import utc_now
-from . import steps
+from . import steps, focus, repeat
 
 
 def snapshot(database):
@@ -29,6 +29,7 @@ def _plain(text):
 
 
 def markdown(data):
+    today = focus.local_day().isoformat()
     lines = ["# Memo Flow", ""]
     for category in data["categories"]:
         lines.extend(["## " + _plain(category["name"].replace("\n", " ")), ""])
@@ -38,7 +39,12 @@ def markdown(data):
             mark = "x" if item["status"] == "done" else " "
             title = _plain(item["content"]).replace("\n", "\n  ")
             if item.get("due_date"):
-                title += f"  （截止 {item['due_date']}）"
+                item = repeat.describe(item.copy(), focus.metadata(item.get("extra_meta")), today)
+                rule = item["repeat"]
+                prefix = repeat.label(rule) + " · " if rule else ""
+                if rule and rule.get("until"):
+                    prefix += f"至 {rule['until']} · "
+                title += f"  （{prefix}截止 {item['due_date']}）"
             lines.append(f"- [{mark}] {title}")
             for step in steps.read(item.get("extra_meta")):
                 check = "x" if step["done"] else " "

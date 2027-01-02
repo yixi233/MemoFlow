@@ -7,7 +7,7 @@ $OutputPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSP
 if(Test-Path -LiteralPath $OutputPath){throw "Output already exists: $OutputPath"}
 if((Split-Path -Leaf $Exe) -cne 'MemoFlow.exe'){throw 'Expected MemoFlow.exe'}
 $app=Get-Item -LiteralPath $Exe
-if($app.VersionInfo.ProductVersion -ne '0.9.0'){throw 'Unexpected executable version'}
+if($app.VersionInfo.ProductVersion -ne '0.9.1'){throw 'Unexpected executable version'}
 $cab=Join-Path $env:TEMP ("mf-"+[guid]::NewGuid()+".cab")
 & makecab.exe /D CompressionType=MSZIP $Exe $cab | Out-Null
 if($LASTEXITCODE){throw 'makecab failed'}
@@ -37,7 +37,7 @@ function Add-MemoRow([string]$table,[object[]]$values){
 
 $summary=$db.SummaryInformation(12)
 $summary.Property(2)='Installation Database'
-$summary.Property(3)='MemoFlow v0.9.0'
+$summary.Property(3)='MemoFlow v0.9.1'
 $summary.Property(4)='MemoFlow'
 $summary.Property(5)='Installer'
 $summary.Property(7)='x64;1033'
@@ -50,9 +50,9 @@ $summary.Persist()
 
 Add-MemoTable Property '~Property~ CHAR(72) NOT NULL, ~Value~ CHAR(0) NOT NULL LOCALIZABLE' '~Property~'
 @{
- ProductCode='{6158EA0F-AD1A-41B7-9A3C-0ADDCC5A9B62}'
+ ProductCode='{023156FB-3BA7-421A-A9CF-26631A9E3976}'
  UpgradeCode='{BDB0849C-E9A3-448B-86F4-B2910CCDC775}'
- ProductName='MemoFlow'; ProductVersion='0.9.0'; ProductLanguage='1033'
+ ProductName='MemoFlow'; ProductVersion='0.9.1'; ProductLanguage='1033'
  SecureCustomProperties='MF_OLD;MF_NEW'
  Manufacturer='MemoFlow'; ARPNOMODIFY='1'; INSTALLLEVEL='1'
 }.GetEnumerator() | ForEach-Object {Add-MemoRow Property @($_.Key,$_.Value)}
@@ -60,8 +60,8 @@ Add-MemoTable Property '~Property~ CHAR(72) NOT NULL, ~Value~ CHAR(0) NOT NULL L
 # Retain the upgrade family and replace earlier versions only (exclusive upper bound).
 Add-MemoTable Upgrade '~UpgradeCode~ CHAR(38) NOT NULL, ~VersionMin~ CHAR(20), ~VersionMax~ CHAR(20), ~Language~ CHAR(255), ~Attributes~ LONG NOT NULL, ~Remove~ CHAR(255), ~ActionProperty~ CHAR(72) NOT NULL' '~UpgradeCode~, ~VersionMin~, ~VersionMax~, ~Language~, ~Attributes~'
 $family='{BDB0849C-E9A3-448B-86F4-B2910CCDC775}'
-Add-MemoRow Upgrade @($family,'0.0.0','0.9.0',$null,256,$null,'MF_OLD')
-Add-MemoRow Upgrade @($family,'0.9.0',$null,$null,258,$null,'MF_NEW')
+Add-MemoRow Upgrade @($family,'0.0.0','0.9.1',$null,256,$null,'MF_OLD')
+Add-MemoRow Upgrade @($family,'0.9.1',$null,$null,258,$null,'MF_NEW')
 Add-MemoTable LaunchCondition '~Condition~ CHAR(255) NOT NULL, ~Description~ CHAR(255) NOT NULL LOCALIZABLE' '~Condition~'
 Add-MemoRow LaunchCondition @('Installed OR NOT MF_NEW','A newer version of MemoFlow is already installed.')
 Add-MemoTable Directory '~Directory~ CHAR(72) NOT NULL, ~Directory_Parent~ CHAR(72), ~DefaultDir~ CHAR(255) NOT NULL LOCALIZABLE' '~Directory~'
@@ -79,11 +79,11 @@ Add-MemoRow Registry @('AppKey',1,'Software\MemoFlow','InstallDir','[INSTALLDIR]
 Add-MemoTable FeatureComponents '~Feature_~ CHAR(38) NOT NULL, ~Component_~ CHAR(72) NOT NULL' '~Feature_~, ~Component_~'
 Add-MemoRow FeatureComponents @('Main','App')
 Add-MemoTable File '~File~ CHAR(72) NOT NULL, ~Component_~ CHAR(72) NOT NULL, ~FileName~ CHAR(255) NOT NULL LOCALIZABLE, ~FileSize~ LONG NOT NULL, ~Version~ CHAR(72), ~Language~ CHAR(20), ~Attributes~ SHORT, ~Sequence~ SHORT NOT NULL' '~File~'
-Add-MemoRow File @('MemoFlow.exe','App','MemoFlow.exe',[int]$app.Length,'0.9.0.0','1033',16384,1)
+Add-MemoRow File @('MemoFlow.exe','App','MemoFlow.exe',[int]$app.Length,'0.9.1.0','1033',16384,1)
 Add-MemoTable Media '~DiskId~ SHORT NOT NULL, ~LastSequence~ SHORT NOT NULL, ~DiskPrompt~ CHAR(64) LOCALIZABLE, ~Cabinet~ CHAR(255), ~VolumeLabel~ CHAR(32), ~Source~ CHAR(72)' '~DiskId~'
 Add-MemoRow Media @(1,1,$null,'#MemoFlow.cab',$null,$null)
 Add-MemoTable Shortcut '~Shortcut~ CHAR(72) NOT NULL, ~Directory_~ CHAR(72) NOT NULL, ~Name~ CHAR(128) NOT NULL LOCALIZABLE, ~Component_~ CHAR(72) NOT NULL, ~Target~ CHAR(72) NOT NULL, ~Arguments~ CHAR(255), ~Description~ CHAR(255) LOCALIZABLE, ~Hotkey~ SHORT, ~Icon_~ CHAR(72), ~IconIndex~ SHORT, ~ShowCmd~ SHORT, ~WkDir~ CHAR(72)' '~Shortcut~'
-Add-MemoRow Shortcut @('AppShortcut','ProgramMenuFolder','MemoFlow','App','[#MemoFlow.exe]',$null,'MemoFlow v0.9.0',$null,$null,$null,1,'INSTALLDIR')
+Add-MemoRow Shortcut @('AppShortcut','ProgramMenuFolder','MemoFlow','App','[#MemoFlow.exe]',$null,'MemoFlow v0.9.1',$null,$null,$null,1,'INSTALLDIR')
 
 $sequence='~Action~ CHAR(72) NOT NULL, ~Condition~ CHAR(255), ~Sequence~ SHORT'
 Add-MemoTable InstallExecuteSequence $sequence '~Action~'

@@ -35,8 +35,8 @@ function bindMini({api,desktop,change,context,record,switchMode,message,report})
     el.textContent = text;
     return el;
   }
-  function row(item) {
-    const li = node('li','mini-row'), done = item.status==='done';
+  function row(item,focused) {
+    const li = node('li','mini-row'), done = focused && item.focus_done;
     li.dataset.id = item.id;
     const check = node('button','mini-check'), title = node('button','mini-text',item.content);
     title.title = item.content;
@@ -46,11 +46,12 @@ function bindMini({api,desktop,change,context,record,switchMode,message,report})
     check.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/>' +
       (done ? '<path d="m7 12 3.5 3.5 6.5-7"/>' : '')+'</svg>';
     check.onclick = () => change(async()=>{
-      const token = await api().act(item.id,'complete');
-      record({token,id:item.id,category:item.category_id,today:false,done:false,scroll:0,expanded:false,label:'已完成'});
+      const {token,label} = await Repeat.complete(api(),item.id,item.repeat);
+      record({token,id:item.id,category:item.category_id,today:false,done:false,scroll:0,expanded:false,label});
       await refresh();
     });
     li.append(check,title);
+    if (item.repeat) li.append(Repeat.badge(item,true));
     if (item.steps.length) li.append(node('span','mini-steps',
       item.steps.filter(s=>s.done).length+'/'+item.steps.length));
     return li;
@@ -58,10 +59,10 @@ function bindMini({api,desktop,change,context,record,switchMode,message,report})
   async function refresh() {
     const {items,focused,day:date} = await api().mini_view();
     day = date;
-    const done = items.filter(i=>i.status==='done').length;
+    const done = focused ? items.filter(i=>i.focus_done).length : 0;
     $('#mini-title').textContent = focused ? '今日专注' : '置顶与今日';
     $('#mini-count').textContent = focused ? done+'/'+items.length : items.length;
-    list.replaceChildren(...items.map(row));
+    list.replaceChildren(...items.map(item=>row(item,focused)));
     if (!items.length || done===items.length)
       list.append(node('li','mini-info',items.length?'今天的专注都完成了，休息一下吧':'今天还没有专注事项'));
   }
@@ -82,7 +83,7 @@ function bindMini({api,desktop,change,context,record,switchMode,message,report})
     const category = draft.category || categories.find(c=>c.id===current);
     change(async()=>{
       const result = await api().add_item(category.id,draft.title,Icons.suggest(draft.title),
-        draft.due?.iso ?? null,true);
+        draft.due?.iso ?? null,true,draft.repeat ?? null);
       if (raw===field.value) { field.value=''; close(); }
       await refresh();
       if (!result.focused) message('已记入「'+category.name+'」');

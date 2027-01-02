@@ -8,10 +8,11 @@ function bindRhythm(save) {
   const short = day => Number(day.slice(5,7)) + '月' + Number(day.slice(8)) + '日';
   let target, base;
 
-  function choose(value) {
+  const setupRepeat = Repeat.setup(choose);
+  function choose(value,rule=null) {
     const card = target;
     dialog.close();
-    if (card.isConnected && value !== (card.dataset.due || null)) save(card, value);
+    if (card.isConnected && (rule || card.repeat || value !== (card.dataset.due || null))) save(card,value,rule);
   }
   $('#cancel-due').onclick = () => dialog.close();
   $('#clear-due').onclick = () => choose(null);
@@ -43,6 +44,7 @@ function bindRhythm(save) {
     field.value = card.dataset.due;
     $('#clear-due').disabled = !field.value;
     shortcuts(new Date());
+    setupRepeat(field.value || base,card.repeat);
     dialog.showModal();
   }
 
@@ -54,7 +56,7 @@ function bindRhythm(save) {
     badge.hidden = history || !day;
     $('time',card).hidden = !badge.hidden;
     if (history) return;
-    edit.title = day ? '修改截止日期 · ' + day : '设置截止日期';
+    edit.title = card.repeat ? Repeat.tooltip(Repeat.label(card.repeat),card.repeat.until)+' · '+day : day ? '修改截止日期 · ' + day : '设置截止日期';
     if (badge.hidden) return;
     // 仅用 UTC 零点作两个本地日历日的序号，避免夏令时跨日只有 23 小时。
     const n = (Date.parse(day) - Date.parse(today)) / 86400000;

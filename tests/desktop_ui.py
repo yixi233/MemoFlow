@@ -1457,5 +1457,350 @@ with sync_playwright() as p:
     assert not errors,errors
     print("PASS reset backup, fresh cards, cleared drafts and history, mini and 320x420")
 
+    from backend.exports import snapshot
+    from unittest.mock import Mock
+    optional = Database(Path(tmp.name)/"optional"/"memo_flow.db")
+    api = MemoAPI(optional)
+    window = Mock()
+    api._bind_window(window)
+    api.add_item(1,"导入的备忘")
+    source = optional.path.with_name("旅行计划.json")
+    source.write_text(json.dumps(snapshot(optional)),encoding="utf8")
+    window.create_file_dialog.return_value = (str(source),)
+    api.add_item(1,"替换前的备忘")
+    api.act(api.add_item(2,"待清理"),"delete")
+    confirm_button = "#confirm-dialog [value=delete]"
+
+    def choose_direct(kind, action):
+        click("#data-menu")
+        click("#"+kind+"-open")
+        assert loc("#backup-check").is_visible() and loc("#backup-check").is_checked(), (
+            kind, errors, loc("#toast").text_content(), loc("#confirm-dialog").inner_html())
+        assert ev("document.activeElement.value==='cancel'")
+        assert loc(confirm_button).inner_text()=="备份并"+action
+        assert loc(confirm_button).get_attribute("class")==("primary" if kind=="import" else "danger")
+        fits("html,#confirm-dialog,#backup-option,#confirm-message,#confirm-dialog form")
+        click("#backup-option")
+        assert not loc("#backup-check").is_checked()
+        assert loc(confirm_button).inner_text()=="直接"+action
+        assert loc(confirm_button).get_attribute("class")=="danger"
+        detail = loc("#confirm-message").inner_text()
+        assert "不生成本地备份" in detail and "无法撤回" in detail
+        fits("html,#confirm-dialog,#backup-option,#confirm-message,#confirm-dialog form")
+
+    for theme in ("light","dark"):
+        api.set_theme(theme)
+        cold_load()
+        for kind, action in (("reset","初始化"),("import","恢复")):
+            choose_direct(kind,action)
+            key("Escape")
+            wait(140)
+    click("#data-menu")
+    click("#trash-open")
+    click("#empty-trash")
+    assert loc("#backup-option").is_hidden() and "不生成" not in loc("#confirm-message").inner_text()
+    click("#confirm-dialog [value=cancel]")
+    click("#library-back")
+    print("PASS optional backup defaults, warning, cancel, ordinary delete and narrow light/dark")
+
+    for kind, action, expected in (("reset","初始化","数据库已初始化"),("import","恢复","已恢复 1 条备忘")):
+        choose_direct(kind,action)
+        click(confirm_button)
+        loc("#toast").wait_for()
+        assert loc("#toast").inner_text()==loc("#toast").get_attribute("title")==expected
+        assert not list(optional.path.parent.glob("memo_flow-before-*.db"))
+        assert loc("#items .card").count()==(3 if kind=="reset" else 1)
+        choose_direct(kind,action)
+        click("#backup-check")
+        assert loc(confirm_button).inner_text()=="备份并"+action
+        assert "无法撤回" not in loc("#confirm-message").inner_text()
+        if kind=="import":
+            click(confirm_button)
+            loc("#toast").wait_for()
+            assert loc("#toast").inner_text()=="已恢复 1 条备忘，原数据库已备份"
+            assert (optional.path.parent/loc("#toast").get_attribute("title")).is_file()
+        else:
+            click("#confirm-dialog [value=cancel]")
+    assert api.get_view(1)["items"][0]["content"]=="导入的备忘"
+    assert not errors,errors
+    print("PASS direct reset and import, accurate toast, no files, recheck and backed-up import")
+
+    repeat_db = Database(Path(tmp.name)/"repeat"/"memo_flow.db")
+    api = MemoAPI(repeat_db)
+    state.update(DEFAULTS, registered=DEFAULTS["hotkey"], autostart=False, error="")
+    api.set_theme("light")
+    preview = os.environ.get("MEMOFLOW_REPEAT_SHOTS")
+    today = date.today()
+    def repeat_shot(name):
+        if preview:
+            mouse.move(1,1)
+            wait(320)
+            page.screenshot(path=str(Path(preview)/(name+".png")))
+    def schedule_open():
+        if not loc("#items details[open]").count():
+            click("#items .content")
+        click("#items .due-button")
+        loc("#due-dialog").wait_for()
+    def choose_kind(kind):
+        click(f'#repeat-kinds [data-kind="{kind}"]')
+    def save_rule():
+        click("#repeat-panel .primary")
+        loc("#due-dialog").wait_for(state="hidden")
+
+    uid = api.add_item(1,"晨间阅读 20 分钟","book")
+    page.set_viewport_size({"width":396,"height":652})
+    cold_load()
+    schedule_open()
+    assert loc("#single-panel").is_visible() and loc("#clear-due").is_disabled()
+    click("#repeat-mode")
+    assert loc("#repeat-auto").is_checked()
+    save_rule()
+    assert loc(".repeat-badge").inner_text()=="每天" and loc(".due-badge").inner_text()=="今天截止"
+    schedule_open()
+    assert loc("#repeat-panel").is_visible()
+    choose_kind("weekdays")
+    assert loc("#repeat-auto").is_checked()
+    choose_kind("weekly")
+    assert not loc("#repeat-auto").is_checked()
+    assert loc("#goal-less").is_disabled()
+    click('#goal-presets [data-target="3"]')
+    loc("#repeat-until").fill((today+timedelta(days=28)).isoformat())
+    loc("#repeat-until").blur()
+    assert "每周 3 次" in loc("#repeat-preview").inner_text()
+    repeat_shot("01-repeat-dialog")
+    save_rule()
+    assert api.get_view()["items"][0]["repeat"]["target"]==3
+    schedule_open()
+    assert loc("#repeat-target").inner_text()=="3 次"
+    click("#clear-until")
+    choose_kind("monthly")
+    click('#goal-presets [data-target="4"]')
+    click("#goal-less")
+    click("#goal-more")
+    loc("#repeat-start").fill("2028-02-01")
+    assert "2月29日" in loc("#repeat-preview").inner_text()
+    save_rule()
+    assert loc(".repeat-badge").inner_text()=="每月 0/4"
+    schedule_open()
+    click("#single-mode")
+    click("#due-presets button:first-child")
+    assert not loc(".repeat-badge").count() and loc(".due-badge").is_visible()
+    schedule_open()
+    click("#clear-due")
+    assert loc(".due-badge").is_hidden()
+    print("PASS repeat daily, weekdays, weekly and monthly goals, leap month, single and clear")
+
+    api.set_schedule(uid,today.isoformat(),{"kind":"daily"})
+    step=api.add_step(uid,"读完一章")["steps"][0]
+    api.toggle_step(uid,step["id"])
+    api.add_step(uid,"记下一个观点")
+    walk=api.add_item(3,"午后散步","trip",today.isoformat(),repeat={"kind":"daily"})
+    week=api.add_item(2,"整理本周工作笔记","pen",today.isoformat(),repeat={"kind":"weekly","target":3})
+    month=api.add_item(3,"核对本月家庭账单","receipt",today.isoformat(),repeat={"kind":"monthly","target":2})
+    api.add_item(1,"去花市挑一盆绿植","cart")
+    cold_load()
+    click("#today-tab")
+    assert "0/2" in loc(".focus-progress").inner_text()
+    daily_card = f'.priority[data-id="{uid}"]'
+    rect=loc(daily_card+" .content").bounding_box()
+    x,y=rect["x"]+6,rect["y"]+7
+    mouse.move(x,y)
+    mouse.down()
+    mouse.move(x+118,y,steps=7)
+    mouse.up()
+    loc(".focus-finished").wait_for()
+    click("#undo")
+    click(daily_card+" .content")
+    click(daily_card+" .step-check:not(:checked)")
+    click(daily_card+" .step-complete")
+    loc(".focus-finished").wait_for()
+    click("#undo")
+    assert loc(daily_card+" .step-check:checked").count()==2
+    loc(daily_card+" .step-check").last.click()
+    wait(240)
+    cold_load()
+    click("#today-tab")
+    print("PASS recurring swipe, inline checklist completion and undo")
+    click(f'.priority[data-id="{walk}"] .circle')
+    loc(".focus-finished").wait_for()
+    assert "1/2" in loc(".focus-progress").inner_text() and "已完成本次" in loc("#undo-title").inner_text()
+    key("Control+m")
+    fit_mini()
+    assert loc("#mini-count").inner_text()=="1/2" and loc(".mini-check:disabled").count()==1
+    assert loc(".mini-row .repeat-badge").count()==2
+    click(".mini-check:enabled")
+    assert loc("#mini-count").inner_text()=="2/2" and loc(".mini-steps").inner_text()=="0/2"
+    assert api.get_view()["items"][-1]["due_date"]==(today+timedelta(days=1)).isoformat()
+    click("#undo")
+    assert loc(".mini-steps").inner_text()=="1/2"
+    click("#mini-back")
+    page.set_viewport_size({"width":396,"height":652})
+    assert loc(".priority .step-badge b").inner_text()=="1/2"
+    cold_load()
+    click("#today-tab")
+    repeat_shot("02-repeat-focus")
+    assert loc(".suggestion").count()==2
+    print("PASS repeat focus progress, mini check-in, steps reset and undo")
+
+    click(".choose-focus")
+    assert loc(".choice-heading").all_inner_texts()==["推荐专注","其他未完成"]
+    loc("#focus-query").fill("账单")
+    assert loc(".candidate").count()==1 and loc(".candidate mark").inner_text()=="账单"
+    click(".candidate")
+    assert loc(f'.priority[data-id="{month}"]').count()==1 and not loc(".recommendations").count()
+    click(".remove-finished")
+    assert loc(".suggestion").count()==1
+    click(".add-suggestion")
+    assert loc(f'.priority[data-id="{week}"]').count()==1
+    click(f'.priority[data-id="{uid}"] .content')
+    click(f'.priority[data-id="{uid}"] .focus-action')
+    assert uid not in api.get_view()["focus_ids"] and loc(f'.priority[data-id="{uid}"]').count()==0
+    print("PASS repeat picker groups and search highlight, quick recommendation, dismissal")
+
+    click("#memo-tab")
+    plan=api.add_item(1,"给窗台的绿植浇水","home",today.isoformat(),repeat={"kind":"weekly","target":3})
+    api.act(plan,"complete")
+    api.add_item(1,"整理读书摘录","pen",today.isoformat(),repeat={"kind":"monthly","target":2})
+    cold_load()
+    field = loc("#quick-input")
+    hint = loc("#natural-preview [data-ignore=repeat]")
+    field.fill("#生活 每周3次 健身")
+    assert "每周 3 次 · 本周日截止" in hint.inner_text()
+    assert "每周 1/3" in loc("#items").inner_text()
+    repeat_shot("03-repeat-natural")
+    click("#natural-preview [data-ignore=repeat]")
+    assert hint.is_hidden() and loc("#natural-preview [data-ignore=category]").is_visible()
+    key("Enter")
+    wait(240)
+    assert api.get_view(3)["items"][0]["content"]=="每周3次 健身"
+    for word,title,kind in [("每天","背单词","daily"),("每周3次","健身","weekly"),("每月2次","整理房间","monthly")]:
+        field.fill(word+" "+title)
+        assert "重复：" in hint.inner_text()
+        key("Enter")
+        wait(220)
+        row=api.get_view(1)["items"][0]
+        assert row["content"]==title and row["repeat"]["kind"]==kind
+    assert ev("Natural.parse('周末每天散步',[]).repeat") is None
+    assert ev("Natural.parse('每月32号 任务',[]).repeat") is None
+    assert ev("Natural.parse('写日记 每日',[]).title")=="写日记"
+    for phrase,n in [("每周三次",3),("每周两次",2),("每月十次",10),("每周 2 次",2),("每月",1),("每周",1)]:
+        assert ev(f"Natural.parse('{phrase} 复盘',[]).repeat.target")==n
+    for phrase in ("每周8次","每月32次","每周五","每月15号","每周0次"):
+        assert ev(f"Natural.parse('{phrase} 复盘',[]).repeat") is None
+    for phrase in ("周五","15号"):
+        assert ev(f"!!Natural.parse('{phrase} 复盘',[]).due")
+    assert ev("Natural.parse('每个工作日 通勤',[],{},new Date(2027,0,2)).due.iso")=="2027-01-04"
+    print("PASS repeat natural preview, ignores, title, category, dates and submission")
+
+    for theme in ("light","dark"):
+        api.set_theme(theme)
+        page.set_viewport_size({"width":320,"height":420})
+        cold_load()
+        field.fill("#生活 每周3次 健身")
+        fits("html,#app,#feed,#natural-preview,.meta")
+        schedule_open()
+        choose_kind("weekly")
+        fits("#due-dialog,#repeat-panel,#repeat-kinds,#repeat-goal,.repeat-footer")
+        choose_kind("monthly")
+        click('#goal-presets [data-target="4"]')
+        fits("#due-dialog,#repeat-goal,#repeat-panel")
+        click("#cancel-due")
+        click("#today-tab")
+        fits("html,#app,.meta,.priority,.recommendations,.suggestion")
+        key("Control+m")
+        fit_mini()
+        click("#mini-add")
+        loc("#mini-input").fill("每日 散步十分钟")
+        key("Enter")
+        wait(250)
+        assert any(r["content"]=="散步十分钟" and r["repeat"]["kind"]=="daily" for r in api.get_view()["items"])
+        click("#mini-back")
+    assert not errors,errors
+    print("PASS repeat 320x420 and 280px light/dark, mini natural add")
+
+    api = MemoAPI(Database(Path(tmp.name)/"until"/"memo_flow.db"))
+    uid = api.add_item(1,"阅读计划","book")
+    end = loc("#repeat-until")
+    page.set_viewport_size({"width":320,"height":420})
+    for theme in ("light","dark"):
+        api.set_theme(theme)
+        cold_load()
+        schedule_open()
+        click("#repeat-mode")
+        choose_kind("monthly")
+        click('#goal-presets [data-target="2"]')
+        loc("#repeat-start").fill("2028-02-01")
+        end.fill("2028-01-31")
+        assert "不能早于" in loc("#repeat-preview").inner_text()
+        assert loc("#repeat-panel .primary").is_disabled()
+        fits("#due-dialog,#repeat-panel,.until-row,.repeat-footer")
+        end.fill("2028-02-29")
+        assert "本周期截止 · 2月29日" in loc("#repeat-preview").inner_text()
+        fits("#due-dialog,#repeat-panel,.until-row,.repeat-footer")
+        save_rule()
+        for selector in (".repeat-badge",".due-button"):
+            assert "至 2028-02-29" in loc("#items "+selector).get_attribute("title")
+        schedule_open()
+        assert end.input_value()=="2028-02-29"
+        click("#clear-until")
+        assert loc("#until-hint").is_visible()
+        save_rule()
+        assert "until" not in api.get_view()["items"][0]["repeat"]
+        schedule_open()
+        click("#clear-due")
+    print("PASS repeat until validation, preview, tooltip, clear and 320x420 light/dark")
+
+    schedule_open()
+    click("#repeat-mode")
+    end.fill(today.isoformat())
+    save_rule()
+    click("#items .circle")
+    loc("#undo-bar").wait_for()
+    assert "已完成全部周期" in loc("#undo-title").inner_text()
+    click("#history-toggle")
+    assert "阅读计划" in loc("#items").inner_text()
+    click("#undo")
+    assert api.get_view()["items"][0]["repeat"]["until"]==today.isoformat()
+    key("Control+m")
+    fit_mini()
+    assert today.isoformat() in loc(".mini-row .repeat-badge").get_attribute("title")
+    click(".mini-check")
+    assert "已完成全部周期" in loc("#undo-title").inner_text()
+    assert not api.get_view()["items"]
+    click("#undo")
+    assert loc(".mini-check").is_enabled()
+    assert not errors,errors
+    print("PASS repeat last check-in archives and undo restores in main and mini")
+
+    click("#mini-back")
+    api = MemoAPI(Database(Path(tmp.name)/"goals"/"memo_flow.db"))
+    uid = api.add_item(1,"健身",repeat=dict(kind="weekly",target=3,auto_focus=True))
+    page.set_viewport_size({"width":320,"height":420})
+    cold_load()
+    def check_goal(label):
+        click("#items .circle")
+        loc("#undo-bar").wait_for()
+        wait(260)
+        assert label in loc("#undo-title").inner_text()
+    check_goal("已完成 1/3")
+    assert loc("#items .repeat-badge").inner_text()=="每周 1/3"
+    click("#undo")
+    assert loc("#items .repeat-badge").inner_text()=="每周 0/3"
+    check_goal("已完成 1/3")
+    click("#today-tab")
+    assert "每周 1/3" in loc(".focus-finished").inner_text()
+    key("Control+m")
+    fit_mini()
+    assert loc(".mini-check").is_disabled() and "1/3" in loc(".mini-row").inner_text()
+    click("#mini-back")
+    click("#memo-tab")
+    check_goal("已完成 2/3")
+    check_goal("已完成本周目标")
+    assert loc("#items .repeat-badge").inner_text()=="每周 0/3"
+    click("#undo")
+    assert loc("#items .repeat-badge").inner_text()=="每周 2/3"
+    assert not errors,errors
+    print("PASS weekly progress, focused mini, period advance and undo")
+
     b.close()
 tmp.cleanup()

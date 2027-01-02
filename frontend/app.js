@@ -127,8 +127,18 @@
 
   function confirmDelete(title, detail, action = '删除', plan = null) {
     const ok = $('#confirm-dialog button[value="delete"]');
-    ok.textContent = action;
-    ok.className = plan && !plan.danger ? 'primary' : 'danger';
+    const check = $('#backup-check'), description = $('#confirm-message');
+    $('#backup-option').hidden = !plan;
+    check.checked = true;
+    function paintConfirmation() {
+      const direct = !!plan && !check.checked;
+      ok.textContent = direct ? plan.directAction : action;
+      ok.className = !plan || plan.danger || direct ? 'danger' : 'primary';
+      description.textContent = direct ? plan.warning : detail;
+      description.classList.toggle('warning',direct);
+    }
+    check.onchange = plan ? paintConfirmation : null;
+    paintConfirmation();
     $('#import-info').hidden = !plan;
     if (plan) {
       $('#import-info strong').textContent = plan.name;
@@ -136,7 +146,6 @@
         ' 条备忘（含最近删除 ' + plan.deleted + ' 条）';
     }
     $('#confirm-heading').textContent = title;
-    $('#confirm-message').textContent = detail;
     return new Promise(resolve => {
       // 直接处理提交，避免 WebView2 在窗口隐藏时延迟派发 close。
       const form = $('form', confirmBox);
@@ -144,7 +153,8 @@
         form.onsubmit = null;
         confirmBox.oncancel = null;
         confirmBox.close();
-        resolve(accepted);
+        check.onchange = null;
+        resolve(accepted && plan ? {backup:check.checked} : accepted);
       }
       form.onsubmit = e => {
         e.preventDefault();
@@ -172,12 +182,9 @@
   }
 
 
-  const rhythm = bindRhythm((card,value) => change(async () => {
-    const stamp = await api.set_due_date(Number(card.dataset.id),value);
-    card.dataset.updated = Date.parse(stamp);
-    card.dataset.due = value || '';
-    updateDate(card);
-    if (today) await render();
+  const rhythm = bindRhythm((card,value,rule) => change(async () => {
+    await api.set_schedule(Number(card.dataset.id),value,rule);
+    await render();
   },card));
 
   const ordering = bindOrder({
@@ -312,7 +319,9 @@
       origin.dataset.theme = source.theme;
     }
     card.dataset.due = item.due_date || '';
-    $('.due-button',card).innerHTML = Icons.draw('calendar') + '截止日';
+    card.repeat = item.repeat;
+    if (item.repeat) $('.due-badge',card).after(Repeat.badge(item));
+    $('.due-button',card).innerHTML = Icons.draw('calendar') + (item.repeat ? '重复' : '截止日');
     card.dataset.updated = Date.parse(item.updated_at);
     $('.content', card).textContent = item.content;
     $('.title-input', card).value = item.content;
@@ -511,7 +520,7 @@
   bindForm($('#composer'), input, async draft => {
     const target = draft.category?.id ?? current;
     const cross = target !== current;
-    await api.add_item(target,draft.title,draft.icon,draft.due?.iso ?? null);
+    await api.add_item(target,draft.title,draft.icon,draft.due?.iso ?? null,false,draft.repeat ?? null);
     chosen = '';
     dismissed = false;
     natural.reset(draft);
@@ -687,7 +696,7 @@
     $('#gesture-hint').hidden = !!stack.length || history || today || !list.children.length;
     if (!stack.length) return;
     const top = stack.at(-1);
-    bar.classList.toggle('celebrate',top.label === actionLabels.complete);
+    bar.classList.toggle('celebrate',top.label.startsWith('已完成'));
     $('#undo-title').title = top.label;
     $('#undo-title').textContent = top.label + (stack.length > 1 ? ' · ' + stack.length + ' 步可撤回' : '');
     $('#progress').style.transform = 'scaleX(1)';
@@ -756,7 +765,8 @@
           motion = Promise.race([Promise.allSettled(face.getAnimations().map(a=>a.finished)),
                                  new Promise(resolve=>setTimeout(resolve,300))]);
         }
-        step.token = target ? await api.move_item(id, target.id) : await api.act(id,action);
+        if (action==='complete') Object.assign(step,await Repeat.complete(api,id,card.repeat));
+        else step.token = target ? await api.move_item(id, target.id) : await api.act(id,action);
         await motion;
         record(step);
         const focused = action === 'complete' && selected.has(id);

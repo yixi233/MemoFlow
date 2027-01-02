@@ -1,0 +1,86 @@
+#due-dialog { width:min(350px,94vw); max-height:94vh; padding:20px; scrollbar-width:thin }
+#due-caption { font-size:13px }
+#schedule-mode { width:100%; margin-top:16px }
+#schedule-mode button { height:31px; font-size:13px; font-weight:600 }
+#repeat-panel { display:grid; gap:16px; margin-top:18px; font-size:13px; grid-template-columns:minmax(0,1fr) }
+#repeat-kinds { display:grid; gap:6px; grid-template-columns:repeat(4,minmax(0,1fr)) }
+#repeat-goal,#goal-presets,#goal-stepper { display:flex; align-items:center; gap:4px }
+#repeat-goal { justify-content:space-between; gap:8px }
+#goal-presets { flex:1 }
+#repeat-panel #goal-presets button { flex:1; font-size:12px; height:30px }
+#repeat-panel #goal-presets [aria-pressed=true] { background:var(--brand); color:white; font-weight:600 }
+#goal-stepper { background:var(--field); border-radius:10px; gap:0 }
+#repeat-panel #goal-stepper button { width:29px; font-size:17px; height:30px; color:var(--accent) }
+#goal-stepper button:disabled { opacity:.35 }
+#repeat-target { min-width:38px; text-align:center; font-weight:600; font-variant-numeric:tabular-nums }
+#repeat-panel button[type=button] {
+  padding:0; height:34px; border-radius:10px; color:var(--sub); font-size:13px;
+  background:var(--field); border:1px solid transparent;
+}
+#repeat-panel button[type=button]:hover { border-color:var(--ring) }
+#repeat-panel #repeat-kinds [aria-pressed=true] {
+  color:var(--accent); background:color-mix(in srgb,var(--accent) 10%,var(--solid));
+  border-color:color-mix(in srgb,var(--accent) 36%,var(--solid)); font-weight:650;
+}
+#repeat-panel label,.repeat-footer { display:flex; align-items:center; justify-content:space-between; gap:8px }
+#repeat-panel .auto-label { justify-content:flex-start; cursor:pointer }
+#repeat-auto { margin:0; width:16px; height:16px; accent-color:var(--brand); cursor:pointer }
+#repeat-start,#repeat-until { border-radius:9px; border:1px solid var(--line); padding:7px 9px;
+  background:var(--field); color:var(--ink); font:inherit; max-width:68%; min-width:0; cursor:pointer }
+.until-row { display:flex; align-items:center; gap:6px }
+.until-row label { flex:none }
+#until-hint,#repeat-panel #clear-until { margin-right:auto; color:var(--sub); font-size:11px; white-space:nowrap }
+#repeat-panel #clear-until { color:var(--accent); background:none; padding-inline:4px }
+#repeat-preview { min-width:0; line-height:1.45 }
+#repeat-preview.invalid { color:var(--danger) }
+#repeat-preview span { display:inline-block }
+.repeat-footer { padding-top:14px; border-top:1px solid var(--line); color:var(--accent) }
+#repeat-preview { font-weight:600; font-variant-numeric:tabular-nums }
+#repeat-panel .primary { min-width:80px }
+#due-dialog #clear-due { display:flex; margin:12px auto 0; font-size:12px }
+#due-dialog #clear-due:enabled:hover { color:var(--danger) }
+.repeat-badge {
+  display:inline-flex; align-items:center; gap:3px; white-space:nowrap; color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 9%,transparent); padding:1px 5px; border-radius:6px;
+  max-width:100%; font-size:11px; font-weight:500; line-height:17px; vertical-align:middle;
+}
+.repeat-badge svg,.meta .repeat-badge svg { width:13px; height:13px; stroke-width:2 }
+.mini-row .repeat-badge { background:none; padding:0 2px; flex:none }
+.meta:has(.repeat-badge) .has-note span { display:none }
+.focus-finished .repeat-badge,.suggestion .repeat-badge {
+  display:block; text-overflow:ellipsis; overflow:hidden; max-width:30%;
+}
+.focus-finished .repeat-badge svg,.suggestion .repeat-badge svg { vertical-align:-2px; margin-right:3px }
+.recommendations { padding:10px 12px 6px; border-radius:13px; background:var(--glass); border:1px solid var(--edge) }
+.recommendations h3,.choice-heading { margin:0; font-size:12px; letter-spacing:.5px; color:var(--sub); font-weight:600 }
+.recommendations h3::before { content:'✦'; color:var(--accent); margin-right:6px }
+.suggestion { display:flex; align-items:center; gap:7px; height:37px }
+.suggestion-title { flex:1; min-width:0; font-size:13px; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+.suggestion small { color:var(--sub); font-size:11px; white-space:nowrap }
+.add-suggestion { padding:4px; gap:2px; font-size:12px; font-weight:600; color:var(--accent) }
+.add-suggestion:hover { background:var(--field) }
+.add-suggestion svg { width:14px; height:14px }
+.choice-heading { margin:9px 6px 3px; color:var(--accent) }
+.choice-copy .repeat-badge { margin-left:5px; white-space:normal; overflow-wrap:anywhere }
+.choice-copy mark { background:var(--tag); color:var(--accent); font-weight:650 }
+#natural-preview button[data-ignore=repeat] { flex-shrink:0; max-width:72% }
+@media (max-width:360px) {
+  .suggestion { gap:4px }
+  .recommendations { padding-inline:8px }
+  .suggestion .repeat-badge svg,.focus-finished .repeat-badge svg { display:none }
+  .focus-finished:has(.repeat-badge) small { display:none }
+  .card:has(.repeat-badge) .edit-tools { gap:2px; margin-left:calc(-1 * var(--step-indent)) }
+  .card:has(.repeat-badge) .edit-tools button { padding-inline:3px; font-size:11px }
+}
+@media (max-height:490px) {
+  #due-dialog { padding:12px 14px }
+  #schedule-mode,#repeat-panel,#due-dialog #clear-due { margin-top:8px }
+  #repeat-panel { gap:6px }
+  #repeat-start,#repeat-until { padding:4px 6px }
+  #repeat-preview { font-size:12px }
+  .repeat-footer { padding-top:8px }
+  #repeat-panel button[type=button],#schedule-mode button { height:28px }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #repeat-panel,.recommendations { animation:today-in .18s ease-out }
+}

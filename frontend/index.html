@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="library.css">
   <script defer src="library.js"></script>
   <link rel="stylesheet" href="rhythm.css">
+  <script defer src="repeat.js"></script>
   <script defer src="rhythm.js"></script>
   <script defer src="reorder.js"></script>
   <link rel="stylesheet" href="desktop.css">
@@ -28,6 +29,7 @@
   <script defer src="steps.js"></script>
   <link rel="stylesheet" href="mini.css">
   <script defer src="mini.js"></script>
+  <link rel="stylesheet" href="repeat.css">
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -537,13 +539,44 @@
       <button class="icon-btn" id="cancel-due" aria-label="取消设置"><svg><use href="#close"/></svg></button>
     </div>
     <p id="due-caption"></p>
+    <div class="segments" id="schedule-mode" role="group" aria-label="日程类型">
+      <button id="single-mode">单次截止</button><button id="repeat-mode">周期重复</button>
+    </div>
+    <section id="single-panel">
     <div id="due-presets"></div>
     <form id="custom-due">
       <label for="due-input">自定义日期</label>
       <input type="date" id="due-input" min="0001-01-01" max="9999-12-31" required>
       <button class="primary" type="submit">确定</button>
     </form>
-    <button id="clear-due">清除截止日期</button>
+    </section>
+    <form id="repeat-panel" hidden>
+      <div id="repeat-kinds" role="group" aria-label="重复周期">
+        <button type="button" data-kind="daily">每天</button>
+        <button type="button" data-kind="weekdays">工作日</button>
+        <button type="button" data-kind="weekly">每周</button>
+        <button type="button" data-kind="monthly">每月</button>
+      </div>
+      <div id="repeat-goal" role="group" aria-label="目标次数" hidden>
+        <div id="goal-presets"></div>
+        <div id="goal-stepper">
+          <button type="button" id="goal-less" aria-label="减少次数">−</button>
+          <output id="repeat-target" aria-live="polite"></output>
+          <button type="button" id="goal-more" aria-label="增加次数">+</button>
+        </div>
+      </div>
+      <label>开始日期<input id="repeat-start" type="date" required min="0001-01-01" max="9999-12-31"></label>
+      <div class="until-row">
+        <label for="repeat-until">结束日期</label>
+        <small id="until-hint">长期重复</small>
+        <button type="button" id="clear-until" hidden>清除</button>
+        <input id="repeat-until" type="date" min="0001-01-01" max="9999-12-31">
+      </div>
+      <label class="auto-label"><input type="checkbox" id="repeat-auto">到日自动加入今日专注</label>
+      <div class="repeat-footer"><output id="repeat-preview" aria-live="polite"></output>
+        <button class="primary" type="submit">确定</button></div>
+    </form>
+    <button id="clear-due">清除截止与重复</button>
   </dialog>
 
   <dialog id="move-dialog" aria-labelledby="move-title">
@@ -580,7 +613,11 @@
   <dialog id="confirm-dialog" aria-labelledby="confirm-heading" aria-describedby="confirm-message">
     <h2 id="confirm-heading">删除这条备忘？</h2>
     <div id="import-info" hidden><strong></strong><span></span></div>
-    <p id="confirm-message">删除分类后将保留其中的备忘。</p>
+    <p id="confirm-message" aria-live="polite">删除分类后将保留其中的备忘。</p>
+    <label id="backup-option" hidden>
+      <input type="checkbox" id="backup-check" checked>
+      <span>操作前自动备份当前数据库</span>
+    </label>
     <form method="dialog">
       <button value="cancel" autofocus>取消</button>
       <button class="danger" value="delete">删除</button>

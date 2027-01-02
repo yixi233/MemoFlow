@@ -174,11 +174,17 @@ def _verified_backup(database, reason):
         raise ValueError(f"自动备份或校验失败，已取消{action}。请检查磁盘空间和权限。") from exc
 
 
-def _replace(database, reason, populate):
+def validate_backup(backup):
+    if type(backup) is not bool:
+        raise ValueError("自动备份选项必须是布尔值")
+
+
+def _replace(database, reason, populate, *, backup=True):
+    validate_backup(backup)
     action = "初始化" if reason == "reset" else "恢复"
     try:
         with database.connect(write=True) as db:
-            name = _verified_backup(database, reason)
+            name = _verified_backup(database, reason) if backup else None
             db.execute("DELETE FROM items")
             db.execute("DELETE FROM categories")
             db.execute("DELETE FROM sqlite_sequence WHERE name IN ('items','categories')")
@@ -193,17 +199,16 @@ def _replace(database, reason, populate):
         raise ValueError(f"无法{action}数据，原有记录已保留。请检查数据目录后重试。") from exc
 
 
-def replace_snapshot(database, snapshot):
-    categories, items = snapshot
-
+def replace_snapshot(database, snapshot, *, backup=True):
     def populate(db):
+        categories, items = snapshot
         insert_rows(db, "categories", CATEGORY, categories)
         insert_rows(db, "items", ITEM, items)
 
-    return _replace(database, "import", populate)
+    return _replace(database, "import", populate, backup=backup)
 
 
-def reset_database(database):
+def reset_database(database, *, backup=True):
     def populate(db):
         db.executemany("""INSERT INTO categories(system_key,name,sort_order,icon,theme)
                           VALUES (?,?,?,?,?)""",
@@ -212,4 +217,4 @@ def reset_database(database):
         if not insert_starters(db):
             raise sqlite3.IntegrityError("未能创建初始卡片")
 
-    return _replace(database, "reset", populate)
+    return _replace(database, "reset", populate, backup=backup)

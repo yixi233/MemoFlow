@@ -1,16 +1,17 @@
 import os
 import sqlite3
 from collections import OrderedDict
+from datetime import date
 from secrets import token_hex
 from threading import Event, Lock
 
-from . import focus, steps
+from . import focus, steps, repeat as recurrence
 from .db import utc_now
 from .rhythm import valid_due, completion_stats
 from .exports import export_data
 from .preferences import read_appearance, write_appearance, write_theme
 
-from .restore import ICONS, THEMES, choose_snapshot, replace_snapshot, reset_database
+from .restore import ICONS, THEMES, choose_snapshot, replace_snapshot, reset_database, validate_backup
 
 
 def _icon(value):
@@ -168,10 +169,11 @@ class MemoAPI:
             else:
                 rows = db.execute(sql + """status='active' AND category_id=?
                     ORDER BY is_pinned DESC,sort_order,id DESC""", (category_id,))
-            items = [steps.card(row) for row in rows]
+            items = [recurrence.describe(steps.card(row), focus.metadata(row["extra_meta"]), view["day"])
+                     for row in rows]
+            if done:
+                view["stats"] = self._stats(db)
         view["items"] = items
-        if done:
-            view["stats"] = completion_stats(items)
         return view
 
     def mini_view(self):
@@ -189,12 +191,30 @@ class MemoAPI:
                     ORDER BY CASE WHEN due_date<? THEN 0 WHEN due_date=? THEN 1 ELSE 2 END,
                              is_pinned DESC, due_date, sort_order, id DESC""", (day, day, day))
                 items = list(map(steps.card, rows))
+            for item in items:
+                recurrence.describe(item, focus.metadata(item["extra_meta"]), day)
+            if not slots:
+                items = [i for i in items if i["is_pinned"] or (i["due_date"] and i["due_date"] <= day)]
+                items.sort(key=lambda i: (0 if (i["due_date"] or "z") < day else 1 if i["due_date"] == day else 2,
+                                          -i["is_pinned"], i["due_date"] or ""))
             return dict(day=day, focused=bool(slots), items=items)
+
+    @staticmethod
+    def _stats(db):
+        def events():
+            for row in db.execute("""SELECT completed_at,extra_meta FROM items
+                    WHERE deleted_at IS NULL AND (status='done' OR extra_meta!='{}')"""):
+                if row["completed_at"]:
+                    yield row
+                rule = recurrence.read(focus.metadata(row["extra_meta"]))
+                if rule:
+                    for stamp in rule["done_log"]:
+                        yield {"completed_at": stamp}
+        return completion_stats(events())
 
     def completion_stats(self):
         with self._db.connect() as db:
-            return completion_stats(db.execute("""
-                SELECT completed_at FROM items WHERE status='done' AND deleted_at IS NULL"""))
+            return self._stats(db)
 
     def set_theme(self, theme):
         return write_theme(self._db.path.parent, theme)
@@ -265,14 +285,16 @@ class MemoAPI:
                 (category_id,))
             db.execute("DELETE FROM categories WHERE id=?", (category_id,))
 
-    def add_item(self, category_id, content, icon="", due_date=None, mini=False):
+    def add_item(self, category_id, content, icon="", due_date=None, mini=False, repeat=None):
         now = utc_now()
         with self._db.connect(write=True) as db:
             if (type(category_id) is not int or not 0 < category_id <= 2**63-1
                     or not db.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone()):
                 raise ValueError("分类不存在，请刷新重试")
-            if not valid_due(due_date):
-                raise ValueError("请输入有效的截止日期（YYYY-MM-DD）")
+            data = {}
+            if repeat is not None and due_date is None:
+                due_date = focus.local_day().isoformat()
+            due_date = recurrence.schedule(data, due_date, repeat)
             # 手排后首位可能不为 0。与普通区最小值同序，新增 ID 最大，
             # ORDER BY sort_order, id DESC 保证新卡在普通区首位且不会整数下溢。
             item_id = db.execute("""INSERT INTO items(category_id,content,icon,due_date,created_at,updated_at,sort_order)
@@ -280,8 +302,13 @@ class MemoAPI:
                 WHERE category_id=? AND status='active' AND deleted_at IS NULL AND is_pinned=0""",
                 (category_id, _required(content), _icon(icon), due_date, now, now, category_id)).lastrowid
 
+            if data:
+                focus.write(db, item_id, data)
             if mini is True:
-                join = len(focus.selected(db, focus.local_day().isoformat())) < focus.LIMIT
+                slots = focus.selected(db, focus.local_day().isoformat())
+                if item_id in slots:
+                    return dict(id=item_id, focused=True)
+                join = len(slots) < focus.LIMIT
                 if join:
                     focus.change(db, item_id, True)
                 return dict(id=item_id, focused=join)
@@ -311,9 +338,21 @@ class MemoAPI:
                                    enumerate(ordered_ids[group]))
 
     def set_due_date(self, item_id, due_date):
-        if not valid_due(due_date):
-            raise ValueError("请输入有效的截止日期（YYYY-MM-DD）或清除日期")
-        return self._edit(item_id, "due_date", due_date)
+        return self.set_schedule(item_id, due_date)
+
+    def set_schedule(self, item_id, due_date, repeat=None):
+        with self._db.connect(write=True) as db:
+            row = db.execute("""SELECT due_date,extra_meta,updated_at FROM items
+                WHERE id=? AND status='active' AND deleted_at IS NULL""", (item_id,)).fetchone()
+            if not row:
+                raise ValueError("只能修改未完成且未删除的备忘")
+            data = focus.metadata(row["extra_meta"])
+            due = recurrence.schedule(data, due_date, repeat)
+            if due == row["due_date"] and data == focus.metadata(row["extra_meta"]):
+                return row["updated_at"]
+            stamp = utc_now()
+            self._update(db, item_id, dict(due_date=due, extra_meta=recurrence.encode(data), updated_at=stamp))
+            return stamp
 
     def _edit(self, item_id, field, value):
         with self._db.connect(write=True) as db:
@@ -337,10 +376,10 @@ class MemoAPI:
     def move_item(self, item_id, category_id):
         return self._act(item_id, "move", category_id)
 
-    def act(self, item_id, action):
-        return self._act(item_id, action)
+    def act(self, item_id, action, with_result=False):
+        return self._act(item_id, action, with_result=with_result)
 
-    def _act(self, item_id, action, target=None):
+    def _act(self, item_id, action, target=None, *, with_result=False):
         with self._history_lock:
             with self._db.connect(write=True) as db:
                 row = db.execute("SELECT * FROM items WHERE id=? AND deleted_at IS NULL",
@@ -353,7 +392,28 @@ class MemoAPI:
                                (now, item_id))
                     return None
                 if action == "complete":
+                    data = focus.metadata(row["extra_meta"])
+                    today = focus.local_day()
+                    rule, due = recurrence.resolve(data, row["due_date"], today)
+                    progress = None
                     changes = {"status": "done", "completed_at": now}
+                    if rule:
+                        if not due or not valid_due(due):
+                            raise ValueError("重复备忘缺少有效的截止日")
+                        next_due, progress = recurrence.advance(rule, due, today)
+                        if next_due or progress:
+                            if not steps.valid(data.get("steps", [])):
+                                raise ValueError("步骤格式异常，已保留原数据")
+                            for step in data.get("steps", []):
+                                step["done"] = False
+                            if next_due:
+                                rule.update(last_done=today.isoformat(), done_log=(rule["done_log"] + [now])[-64:])
+                                changes = dict(due_date=next_due)
+                            else:
+                                # 末次由 completed_at 计数，不写入 done_log。
+                                changes["due_date"] = due
+                            data["repeat"] = rule
+                            changes["extra_meta"] = recurrence.encode(data)
                 elif action == "restore":
                     changes = {"status": "active", "completed_at": None}
                 elif action == "delete":
@@ -376,6 +436,11 @@ class MemoAPI:
             self._undo[token] = (item_id, {k: row[k] for k in changes}, changes, row["category_id"])
             if len(self._undo) > 64:
                 self._undo.popitem(last=False)
+            if with_result:
+                result = {"token": token, "archived": changes.get("status") == "done"}
+                if action == "complete" and progress:
+                    result.update(progress=progress, period_done=progress[0] == progress[1])
+                return result
             return token
 
     @staticmethod
@@ -489,16 +554,17 @@ class MemoAPI:
             if self._prepared and token == self._prepared[0]:
                 self._prepared = None
 
-    def confirm_import(self, token):
+    def confirm_import(self, token, backup=True):
+        validate_backup(backup)
         with self._history_lock:
             if not self._prepared or self._prepared[0] != token:
                 raise ValueError("恢复确认已失效，请重新选择备份文件")
             _, data = self._prepared
             self._prepared = None
-            backup = replace_snapshot(self._db, data)
+            name = replace_snapshot(self._db, data, backup=backup)
             self._reset_token = None
             self._undo.clear()
-            return backup
+            return name
 
     def prepare_reset(self):
         with self._history_lock:
@@ -513,15 +579,16 @@ class MemoAPI:
             if self._reset_token and token == self._reset_token:
                 self._reset_token = None
 
-    def confirm_reset(self, token):
+    def confirm_reset(self, token, backup=True):
+        validate_backup(backup)
         with self._history_lock:
             if not self._reset_token or token != self._reset_token:
                 raise ValueError("初始化确认已失效，请重新打开初始化数据库")
             self._reset_token = None
-            backup = reset_database(self._db)
+            name = reset_database(self._db, backup=backup)
             self._undo.clear()
             self._prepared = None
-            return backup
+            return name
 
     def export(self, kind):
         return self._file_dialog(lambda: export_data(self._db, self._window, kind))

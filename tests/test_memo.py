@@ -1135,6 +1135,69 @@ class MemoTests(unittest.TestCase):
         self.window.create_file_dialog.return_value = (str(path),)
         return self.api.prepare_import()
 
+    def test_direct_import(self):
+        self.api.add_item(1,"快照中的记录")
+        data = snapshot(self.db)
+        old = self.api.act(self.api.add_item(2,"本地记录"),"delete")
+        key = self.select_json(data)["token"]
+        with patch.object(Database,"_backup") as backup:
+            self.assertIsNone(self.api.confirm_import(key,False))
+            backup.assert_not_called()
+        self.assertFalse(list(self.folder.glob("*before-import*")))
+        self.assertEqual(snapshot(self.db)["items"],data["items"])
+        with self.assertRaises(ValueError):
+            self.api.undo(old)
+        with self.assertRaises(ValueError):
+            self.api.confirm_import(key,False)
+
+    def test_direct_reset(self):
+        cid = self.api.add_category("自定义分类")
+        old = self.api.act(self.api.add_item(cid,"临时记录"),"complete")
+        key = self.api.prepare_reset()["token"]
+        with patch.object(Database,"_backup") as backup:
+            self.assertIsNone(self.api.confirm_reset(key,False))
+            backup.assert_not_called()
+        self.assertFalse(list(self.folder.glob("*before-reset*")))
+        after = snapshot(self.db)
+        self.assertEqual(after["schema_version"],3)
+        self.assertEqual([(c["system_key"],c["name"]) for c in after["categories"]],list(DEFAULTS))
+        self.assertEqual([i["id"] for i in after["items"]],[1,2,3])
+        self.assertTrue(read_onboarding(self.folder)["starter_seeded"])
+        with self.assertRaises(ValueError):
+            self.api.undo(old)
+        with self.assertRaises(ValueError):
+            self.api.confirm_reset(key,False)
+
+    def test_direct_failure_rolls_back(self):
+        data = snapshot(self.db)
+        undo = self.api.act(self.api.add_item(1,"保留记录"),"complete")
+        before = self.path.read_bytes()
+        for method, key, target in (
+                (self.api.confirm_import,self.select_json(data)["token"],"insert_rows"),
+                (self.api.confirm_reset,self.api.prepare_reset()["token"],"insert_starters")):
+            with patch("backend.restore."+target,side_effect=sqlite3.IntegrityError), self.assertRaises(ValueError):
+                method(key,False)
+            self.assertEqual(self.path.read_bytes(),before)
+            self.assertFalse(list(self.folder.glob("*before-*")))
+        self.api.undo(undo)
+        self.assertEqual(self.api.get_view()["items"][0]["content"],"保留记录")
+
+    def test_backup_requires_bool_before_consuming_tokens(self):
+        from backend.restore import _replace, replace_snapshot, reset_database, validate
+        data = snapshot(self.db)
+        rows = validate(data)
+        for method in (self.api.confirm_import,self.api.confirm_reset):
+            before = self.path.read_bytes()
+            key = (self.select_json(data) if method==self.api.confirm_import else self.api.prepare_reset())["token"]
+            for bad in (0,1,"",None,[],{},0.0,"false"):
+                for fn,args in ((method,(key,)), (_replace,(self.db,"reset",Mock())),
+                                (replace_snapshot,(self.db,rows)), (reset_database,(self.db,))):
+                    with self.assertRaisesRegex(ValueError,"布尔值"):
+                        fn(*args,backup=bad)
+            self.assertEqual(before,self.path.read_bytes())
+            self.assertIsNone(method(key,False))
+        self.assertFalse(list(self.folder.glob("*before-*")))
+
     def test_reset_restores_installation_and_preserves_backup(self):
         from backend.desktop import write_desktop, DEFAULTS as desktop
         self.api.set_theme("dark")
@@ -1422,6 +1485,329 @@ class MemoTests(unittest.TestCase):
             self.api.reorder_items(1, [a, b, c])
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual([i["id"] for i in self.api.get_view()["items"]], [c, b, a])
+
+    def test_repeat_until_align_and_clear(self):
+        uid = self.api.add_item(1,"计划")
+        for rule, start, end in [
+            (dict(kind="daily"),"2027-01-01","2027-01-01"),
+            (dict(kind="weekly",target=3),"2027-01-02","2027-01-03"),
+            (dict(kind="monthly",target=2),"2028-02-01","2028-02-29")]:
+            before = snapshot(self.db)["items"]
+            with self.assertRaisesRegex(ValueError,"结束日期不能早于"):
+                self.api.set_schedule(uid,start,dict(rule,until=(date.fromisoformat(start)-timedelta(days=1)).isoformat()))
+            self.assertEqual(snapshot(self.db)["items"],before)
+            for cleared in (rule,dict(rule,until=None),dict(rule,until="")):
+                self.api.set_schedule(uid,start,dict(rule,until=end))
+                row, = self.api.get_view()["items"]
+                self.assertEqual(json.loads(snapshot(self.db)["items"][0]["extra_meta"])["repeat"]["until"],end)
+                self.assertEqual(snapshot(self.db)["items"][0]["due_date"],end)
+                self.api.set_schedule(uid,start,cleared)
+                self.assertNotIn("until",json.loads(snapshot(self.db)["items"][0]["extra_meta"])["repeat"])
+
+    def test_repeat_until_invalid_metadata(self):
+        from backend.repeat import normalize, read
+        for bad in (0,False,[],{}," ","2027-02-29","2027-1-1","0000-01-01"):
+            rule = dict(kind="daily",until=bad)
+            with self.assertRaisesRegex(ValueError,"结束日期"):
+                normalize(rule)
+            self.assertIsNone(read({"repeat":rule}))
+
+    def test_repeat_until_archive_stats_and_undo(self):
+        today = date.today()
+        end = (today+timedelta(days=1)).isoformat()
+        uid = self.api.add_item(1,"晨读",due_date=today.isoformat(),repeat=dict(kind="daily",until=end))
+        result = self.api.act(uid,"complete",True)
+        self.assertFalse(result["archived"])
+        step = self.api.add_step(uid,"摘录")["steps"][0]
+        self.api.toggle_step(uid,step["id"])
+        before, = snapshot(self.db)["items"]
+        self.assertEqual((before["status"],before["due_date"],before["completed_at"]),("active",end,None))
+        token = self.api.act(uid,"complete")
+        self.assertIsInstance(token,str)
+        row, = self.api.get_view(done=True)["items"]
+        self.assertEqual((row["status"],row["due_date"],row["extra_meta"]),("done",end,before["extra_meta"]))
+        self.assertTrue(row["completed_at"])
+        self.assertEqual(len(row["repeat"]["done_log"]),1)
+        self.assertEqual(self.api.completion_stats(),dict(today=2,week=2))
+        self.api.undo(token)
+        self.assertEqual(snapshot(self.db)["items"],[before])
+        self.assertEqual(self.api.completion_stats(),dict(today=1,week=1))
+
+    def test_repeat_until_overdue_and_calendar_limit(self):
+        for start,end in [("2001-01-01","2001-01-31"),("9999-12-31","9999-12-31")]:
+            uid = self.api.add_item(1,"计划",due_date=start,repeat=dict(kind="daily",until=end))
+            self.assertTrue(self.api.act(uid,"complete",True)["archived"])
+            self.assertFalse(self.api.get_view()["items"])
+
+    def test_repeat_until_exports(self):
+        from backend.exports import markdown
+        uid = self.api.add_item(1,"阅读",due_date="2027-01-02",repeat=dict(kind="daily",until="2027-01-31"))
+        data = snapshot(self.db)
+        self.assertIn("（每天 · 至 2027-01-31 · 截止 2027-01-02）",markdown(data))
+        self.api.set_due_date(uid,None)
+        self.api.confirm_import(self.select_json(data)["token"],False)
+        self.assertEqual(snapshot(self.db)["items"],data["items"])
+        self.assertEqual(data["schema_version"],3)
+
+    def test_repeat_validation_and_corrupt_metadata(self):
+        uid = self.api.add_item(1,"晨读")
+        for bad in ([], False, {}, {"kind":"yearly"}, {"kind":"daily","auto_focus":1},
+                    {"kind":"weekly","days":[]}, {"kind":"weekly","days":[0,8]},
+                    {"kind":"weekly","days":[True]}, {"kind":"monthly","day":32},
+                    {"kind":"monthly","day":False}, {"kind":"monthly","day":0}):
+            with self.assertRaises(ValueError):
+                self.api.set_schedule(uid,"2027-01-01",bad)
+            with self.assertRaises(ValueError):
+                self.api.add_item(1,"无效",due_date="2027-01-01",repeat=bad)
+        self.assertEqual(len(snapshot(self.db)["items"]),1)
+        for raw in ("[]","null","{", '{"repeat":{"kind":"weekly","days":[]}}'):
+            with self.db.connect(write=True) as db:
+                db.execute("UPDATE items SET extra_meta=?", (raw,))
+            self.assertIsNone(self.api.get_view()["items"][0]["repeat"])
+            with self.assertRaises(ValueError):
+                self.api.set_schedule(uid,"2027-01-02",{"kind":"daily"})
+            self.assertEqual(snapshot(self.db)["items"][0]["extra_meta"],raw)
+
+    def test_repeat_calendar(self):
+        from backend.repeat import align
+        for rule, start, expected in [
+            (dict(kind="daily"),"2027-12-31","2028-01-01"),
+            (dict(kind="weekdays"),"2027-01-01","2027-01-04")]:
+            self.assertEqual(align(date.fromisoformat(start),rule,strictly_after=True).isoformat(),expected)
+        uid = self.api.add_item(1,"计划")
+        self.api.set_schedule(uid,"2027-01-02",dict(kind="weekly",target=3))
+        self.api.set_due_date(uid,"2027-01-04")
+        self.assertIsNone(self.api.get_view()["items"][0]["repeat"])
+
+    def test_repeat_overdue_early_and_log_limit(self):
+        with patch("backend.focus.local_day",return_value=date(2027,1,5)):
+            uid = self.api.add_item(1,"复盘",due_date="2026-12-01",repeat={"kind":"daily"})
+            self.api.act(uid,"complete")
+            self.assertEqual(self.api.get_view()["items"][0]["due_date"],"2027-01-06")
+            self.api.act(uid,"complete")
+            self.assertEqual(self.api.get_view()["items"][0]["due_date"],"2027-01-07")
+            for _ in range(63):
+                self.api.act(uid,"complete")
+            self.assertEqual(len(self.api.get_view()["items"][0]["repeat"]["done_log"]),64)
+
+    def test_repeat_checkin_and_full_undo(self):
+        today = date.today()
+        uid = self.api.add_item(1,"读书")
+        with self.db.connect(write=True) as db:
+            db.execute("UPDATE items SET extra_meta=?", ('{"custom":{"x":1}}',))
+        self.api.set_focus(uid,True)
+        self.api.set_schedule(uid,today.isoformat(),dict(kind="daily"))
+        step = self.api.add_step(uid,"摘录")["steps"][0]
+        self.api.toggle_step(uid,step["id"])
+        before = snapshot(self.db)["items"]
+        token = self.api.act(uid,"complete")
+        self.assertIsInstance(token,str)
+        row, = self.api.get_view()["items"]
+        self.assertEqual((row["id"],row["status"],row["due_date"]),(uid,"active",(today+timedelta(days=1)).isoformat()))
+        self.assertEqual(row["steps"],[step])
+        self.assertEqual(json.loads(row["extra_meta"])["custom"],{"x":1})
+        self.assertEqual(row["repeat"]["last_done"],today.isoformat())
+        self.assertEqual(self.api.completion_stats(),dict(today=1,week=1))
+        self.assertEqual(self.api.get_view(done=True)["stats"],dict(today=1,week=1))
+        self.assertFalse(self.api.get_view(done=True)["items"])
+        self.api.undo(token)
+        self.assertEqual(snapshot(self.db)["items"],before)
+        self.assertEqual(self.api.completion_stats(),dict(today=0,week=0))
+
+    def test_repeat_focus_read_only_dismiss_and_rollover(self):
+        with patch("backend.focus.local_day",return_value=date(2027,1,4)) as clock:
+            manual = self.api.add_item(1,"手动")
+            self.api.set_focus(manual,True)
+            ids = [self.api.add_item(2,k,due_date="2027-01-04",repeat=dict(kind=k))
+                   for k in ("daily","weekdays","daily")]
+            self.api.act(ids[0],"pin")
+            before = self.path.read_bytes()
+            self.assertEqual([i["id"] for i in self.api.mini_view()["items"]],[manual,ids[0],ids[2]])
+            view = self.api.get_view(today=True)
+            self.assertFalse(view["recommendations"])
+            self.assertEqual([r["id"] for r in self.api.focus_candidates() if r["recommended"]],[ids[1]])
+            self.assertEqual(self.path.read_bytes(),before)
+            self.api.set_focus(ids[0],False)
+            self.assertNotIn(ids[0],self.api.get_view()["focus_ids"])
+            self.assertEqual(json.loads(self.api.get_view(2)["items"][0]["extra_meta"])["focus_dismissed_date"],"2027-01-04")
+            clock.return_value=date(2027,1,5)
+            self.assertIn(ids[0],self.api.get_view()["focus_ids"])
+            self.api.set_focus(ids[0],True)
+            self.assertNotIn("focus_dismissed_date",json.loads(self.api.get_view(2)["items"][0]["extra_meta"]))
+
+    def test_repeat_default_start_and_opt_out(self):
+        with patch("backend.focus.local_day",return_value=date(2027,1,2)):
+            self.api.add_item(1,"通勤",repeat={"kind":"weekdays"})
+            self.assertEqual(self.api.get_view()["items"][0]["due_date"],"2027-01-04")
+            uid = self.api.add_item(1,"走路",repeat={"kind":"daily","auto_focus":False})
+            self.assertFalse(self.api.get_view()["focus_ids"])
+            self.assertEqual([r["id"] for r in self.api.get_view(today=True)["recommendations"]],[uid])
+
+    def test_repeat_manual_priority_over_full_automatic_slots(self):
+        day = date.today().isoformat()
+        for text in ("甲","乙","丙"):
+            self.api.add_item(1,text,due_date=day,repeat={"kind":"daily"})
+        manual = self.api.add_item(1,"手动优先")
+        self.api.set_focus(manual,True)
+        self.assertEqual([r["id"] for r in self.api.mini_view()["items"]],[manual,3,2])
+        self.api.set_focus(manual,False)
+        self.assertEqual(self.api.get_view()["focus_ids"],[3,2,1])
+
+    def test_repeat_auto_done_views(self):
+        with patch("backend.focus.local_day",return_value=date(2027,1,4)) as clock:
+            uid = self.api.add_item(1,"晨读",due_date="2027-01-04",repeat=dict(kind="daily"))
+            self.api.set_focus(uid,False)
+            self.assertFalse(self.api.mini_view()["focused"])
+            self.api.set_focus(uid,True)
+            self.assertNotIn("focus_dismissed_date",json.loads(snapshot(self.db)["items"][0]["extra_meta"]))
+            clock.return_value=date(2027,1,5)
+            self.api.act(uid,"complete")
+            view=self.api.get_view(today=True)
+            self.assertEqual((view["completed"],view["count"]),(1,0))
+            self.assertTrue(view["groups"]["focus"][0]["focus_done"])
+            self.assertTrue(self.api.mini_view()["items"][0]["focus_done"])
+            clock.return_value=date(2027,1,6)
+            self.assertFalse(self.api.mini_view()["items"][0]["focus_done"])
+
+    def test_goal_bounds_and_invalid_progress(self):
+        from backend.repeat import normalize, read
+        for kind,limit,key in [("weekly",7,"2026-12-28"),("monthly",31,"2027-01")]:
+            for n in range(1,limit+1):
+                self.assertEqual(normalize(dict(kind=kind,target=n)),dict(kind=kind,target=n,auto_focus=False))
+            for n in (0,-1,True,None,"2",1.5,limit+1):
+                with self.assertRaises(ValueError):
+                    self.api.add_item(1,"错误",repeat=dict(kind=kind,target=n))
+            for n in (-1,False,2,1.0):
+                self.assertIsNone(read(dict(repeat=dict(kind=kind,target=2,period=key,done=n))))
+            self.assertIsNone(read(dict(repeat=dict(kind=kind,target=2,period="2027-01-01",done=0))))
+
+    @patch("backend.focus.local_day", return_value=date(2027,1,1))
+    def test_goal_each_checkin_and_undo(self,_):
+        uid = self.api.add_item(1,"健身",repeat=dict(kind="weekly",target=3))
+        step = self.api.add_step(uid,"拉伸")["steps"][0]
+        for n in (1,2,3):
+            self.api.toggle_step(uid,step["id"])
+            before = snapshot(self.db)["items"]
+            result = self.api.act(uid,"complete",True)
+            self.assertEqual(result["progress"],(n,3))
+            self.assertEqual(result["period_done"],n==3)
+            self.assertFalse(result["archived"])
+            row, = self.api.get_view()["items"]
+            self.assertFalse(row["steps"][0]["done"])
+            self.assertEqual(row["repeat_label"],f"每周 {n%3}/3")
+            self.assertEqual(row["repeat"]["period"],"2027-01-04" if n==3 else "2026-12-28")
+            self.assertEqual(row["due_date"],"2027-01-10" if n==3 else "2027-01-03")
+            self.assertEqual(self.api.completion_stats()["today"],n)
+            self.assertEqual(bool(self.api.get_view(today=True)["recommendations"]),n<3)
+            self.api.undo(result["token"])
+            self.assertEqual(snapshot(self.db)["items"],before)
+            self.assertEqual(self.api.completion_stats()["today"],n-1)
+            self.api.act(uid,"complete")
+
+    @patch("backend.focus.local_day", return_value=date(2028,2,1))
+    def test_goal_month_until_archive_and_undo(self,_):
+        uid = self.api.add_item(1,"整理",repeat=dict(kind="monthly",target=2,until="2028-03-05"))
+        for _ in range(3):
+            self.api.act(uid,"complete")
+        step = self.api.add_step(uid,"整理")["steps"][0]
+        self.api.toggle_step(uid,step["id"])
+        before = snapshot(self.db)["items"]
+        self.assertEqual(before[0]["due_date"],"2028-03-05")
+        result = self.api.act(uid,"complete",True)
+        self.assertTrue(result["archived"])
+        row, = self.api.get_view(done=True)["items"]
+        self.assertEqual(row["repeat_label"],"每月 2/2")
+        self.assertFalse(row["steps"][0]["done"])
+        self.assertEqual(len(row["repeat"]["done_log"]),3)
+        self.assertEqual(self.api.completion_stats()["today"],4)
+        self.api.undo(result["token"])
+        self.assertEqual(snapshot(self.db)["items"],before)
+        self.assertEqual(self.api.completion_stats()["today"],3)
+
+    def test_goal_read_rollover_no_writes(self):
+        with patch("backend.focus.local_day",return_value=date(2026,12,2)):
+            for kind in ("weekly","monthly"):
+                uid = self.api.add_item(1,kind,repeat=dict(kind=kind,target=2))
+                self.api.act(uid,"complete")
+            late = self.api.add_item(1,"过期",repeat=dict(kind="weekly",target=2,until="2026-12-04"))
+            self.api.act(late,"complete")
+        before = self.db.path.read_bytes()
+        with patch("backend.focus.local_day",return_value=date(2027,1,4)):
+            rows = self.api.get_view()["items"]
+            self.assertEqual([r["due_date"] for r in rows],["2026-12-04","2027-01-31","2027-01-10"])
+            self.assertEqual([r["repeat"]["done"] for r in rows],[1,0,0])
+            self.assertEqual([r["id"] for r in self.api.mini_view()["items"]],[late])
+            self.assertEqual([r["id"] for r in self.api.get_view(today=True)["groups"]["overdue"]],[late])
+            self.assertEqual(self.db.path.read_bytes(),before)
+            self.api.act(uid,"complete")
+            self.assertEqual(json.loads(snapshot(self.db)["items"][1]["extra_meta"])["repeat"]["period"],"2027-01")
+
+    def test_goal_auto_focus_and_dismiss(self):
+        with patch("backend.focus.local_day",return_value=date(2027,1,4)):
+            uid = self.api.add_item(1,"健身",repeat=dict(kind="weekly",target=2,auto_focus=True))
+            self.assertEqual(self.api.get_view()["focus_ids"],[uid])
+            self.api.act(uid,"complete")
+            row, = self.api.mini_view()["items"]
+            self.assertTrue(row["focus_done"])
+            self.assertEqual(row["repeat_progress"],dict(done=1,target=2))
+            self.api.set_focus(uid,False)
+            self.assertFalse(self.api.get_view()["focus_ids"])
+        with patch("backend.focus.local_day",return_value=date(2027,1,5)):
+            self.assertFalse(self.api.mini_view()["items"][0]["focus_done"])
+            self.api.act(uid,"complete")
+            self.assertTrue(self.api.mini_view()["items"][0]["focus_done"])
+        with patch("backend.focus.local_day",return_value=date(2027,1,6)):
+            self.assertFalse(self.api.get_view()["focus_ids"])
+
+    @patch("backend.focus.local_day", return_value=date(2027,1,1))
+    def test_goal_edit_progress_and_export(self,_):
+        from backend.exports import markdown
+        uid = self.api.add_item(1,"健身",repeat=dict(kind="weekly",target=3,until="2027-01-31"))
+        self.api.act(uid,"complete")
+        data = snapshot(self.db)
+        self.assertIn("（每周 1/3 · 至 2027-01-31 · 截止 2027-01-03）",markdown(data))
+        self.api.act(uid,"complete")
+        for kind,start,target,n in [("weekly","2027-01-02",4,2),("weekly","2027-01-01",2,1),
+                                    ("weekly","2027-01-04",2,0),("monthly","2027-01-04",3,0)]:
+            self.api.set_schedule(uid,start,dict(kind=kind,target=target))
+            self.assertEqual(self.api.get_view()["items"][0]["repeat"]["done"],n)
+        self.api.confirm_import(self.select_json(data)["token"],False)
+        self.assertEqual(data["schema_version"],3)
+        self.assertEqual(snapshot(self.db)["items"],data["items"])
+
+    def test_goal_legacy_snapshot(self):
+        from backend.repeat import resolve
+        for old,n,end in [(dict(kind="weekly",days=[1,3,5]),3,"2027-01-03"),
+                          (dict(kind="monthly",day=1),1,"2027-01-31")]:
+            rule,due = resolve(dict(repeat=old),"2027-01-01",date(2027,1,1))
+            self.assertEqual((rule["target"],due),(n,end))
+            self.assertNotIn("target",old)
+
+    def test_repeat_week_month_recommendations(self):
+        with patch("backend.focus.local_day",return_value=date(2027,1,4)):
+            week=self.api.add_item(1,"周报",due_date="2027-01-04",repeat=dict(kind="weekly",target=1))
+            month=self.api.add_item(1,"房租",due_date="2027-01-04",repeat=dict(kind="monthly",target=1))
+            self.api.add_item(1,"下月",due_date="2027-02-01",repeat=dict(kind="monthly",target=1))
+            def suggestions():
+                return [r["id"] for r in self.api.focus_candidates() if r["recommended"]]
+            self.assertEqual(suggestions(),[week,month])
+            self.api.act(week,"complete")
+            self.api.act(month,"complete")
+            self.assertEqual(suggestions(),[])
+            self.assertFalse(self.api.get_view(today=True)["recommendations"])
+            row=next(r for r in self.api.get_view()["items"] if r["id"]==month)
+            self.assertEqual((row["due_date"],row["repeat"]["period"]),("2027-02-28","2027-02"))
+
+    def test_repeat_markdown_and_json(self):
+        from backend.exports import markdown
+        uid = self.api.add_item(1,"跑步",due_date="2027-01-01",repeat=dict(kind="daily"))
+        self.api.act(uid,"complete")
+        data = snapshot(self.db)
+        self.assertIn("（每天 · 截止 ",markdown(data))
+        self.api.set_due_date(uid,None)
+        self.api.confirm_import(self.select_json(data)["token"],False)
+        self.assertEqual(snapshot(self.db)["items"],data["items"])
+        self.assertEqual(data["schema_version"],3)
 
     def test_due_date_and_export(self):
         from backend.exports import markdown

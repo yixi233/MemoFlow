@@ -9,7 +9,7 @@ from .restore import text_ok
 LIMIT = 50
 
 
-def _valid(entries):
+def valid(entries):
     if not isinstance(entries, list) or len(entries) > LIMIT:
         return False
     seen = set()
@@ -30,7 +30,7 @@ def _public(entries):
 
 def read(raw):
     entries = (metadata(raw) or {}).get("steps", [])
-    return _public(entries) if _valid(entries) else []
+    return _public(entries) if valid(entries) else []
 
 
 def card(row):
@@ -55,7 +55,7 @@ def change(database, item_id, action, step_id=None, value=None):
         if data is None:
             raise ValueError("这条备忘的扩展信息不是 JSON 对象，已保留原数据")
         entries = data.get("steps", [])
-        if not _valid(entries):
+        if not valid(entries):
             raise ValueError("原有步骤格式异常，已保留原数据")
         by_id = {s["id"]: s for s in entries}
         stamp = row["updated_at"]

@@ -23,18 +23,58 @@ function bindToday({choose, remove, tomorrow}) {
     $('#day-date').textContent = (now.getMonth()+1)+'月'+now.getDate()+'日  星期'+'日一二三四五六'[now.getDay()];
     return [now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
   }
+  function deadline(day) {
+    const delta = (Date.parse(day)-Date.parse(Repeat.iso(new Date())))/86400000;
+    return delta<0 ? '逾期 '+(-delta)+' 天' : !delta ? '今天' : delta===1 ? '明天' : Repeat.short(day);
+  }
+  function highlight(el,text,q) {
+    const i=q ? text.toLowerCase().indexOf(q) : -1;
+    if (i<0) { el.textContent=text; return; }
+    el.append(text.slice(0,i),node('mark','',text.slice(i,i+q.length)),text.slice(i+q.length));
+  }
+  function suggestions(rows) {
+    const box=node('li','recommendations');
+    box.append(node('h3','','推荐专注'));
+    for (const item of rows) {
+      const line=node('div','suggestion');
+      const title=node('span','suggestion-title',item.content);
+      title.title=item.content;
+      const add=node('button','add-suggestion','加入');
+      add.prepend(svg('plus'));
+      add.onclick=()=>choose(item.id);
+      line.append(title,Repeat.badge(item),node('small','',deadline(item.due_date)),add);
+      box.append(line);
+    }
+    return box;
+  }
   function filter() {
     const q = query.value.trim().toLowerCase();
     const rows = candidates.filter(r => [r.content,r.note,r.category].some(s => s.toLowerCase().includes(q)));
     options.replaceChildren();
+    const grouped = rows.some(r=>r.recommended);
+    let group;
     for (const row of rows) {
+      if (grouped && group!==row.recommended) {
+        group=row.recommended;
+        options.append(node('h3','choice-heading',group?'推荐专注':'其他未完成'));
+      }
       const button = node('button','candidate');
       const icon = node('i','choice-icon');
       icon.dataset.theme = row.theme;
       icon.innerHTML = Icons.draw(row.icon || row.category_icon);
       const body = node('span','choice-copy');
-      body.append(node('strong','',row.content),node('small','',row.category +
-        (row.due_date ? '  ·  '+row.due_date+' 截止' : '')));
+      const heading=node('strong',''), info=node('small','');
+      highlight(heading,row.content,q);
+      highlight(info,row.category,q);
+      if (row.repeat_label) info.append(Repeat.badge(row));
+      if (row.due_date) info.append(' · '+(row.repeat_label ? deadline(row.due_date) : row.due_date)+' 截止');
+      body.append(heading,info);
+      if (q && row.note.toLowerCase().includes(q)) {
+        const note=node('small','choice-note');
+        const i=row.note.toLowerCase().indexOf(q);
+        highlight(note,row.note.slice(Math.max(0,i-8),i+q.length+14),q);
+        body.append(note);
+      }
       button.append(icon,body,svg('plus'));
       button.onclick = () => { picker.close(); choose(row.id); };
       options.append(button);
@@ -61,7 +101,9 @@ function bindToday({choose, remove, tomorrow}) {
     button.title = '移出今日专注';
     button.setAttribute('aria-label','移出今日专注 · '+row.content);
     button.onclick = () => remove(row.id);
-    li.append(svg('check'),title,node('small','',category),button);
+    li.append(svg('check'),title);
+    if (row.repeat_label) li.append(Repeat.badge(row));
+    li.append(node('small','',category),button);
     return li;
   }
   function layout(view, card, expanded, pick) {
@@ -78,7 +120,7 @@ function bindToday({choose, remove, tomorrow}) {
     head.append(node('h3','','今日专注'),pips,progress);
     const nodes = [head];
     for (const r of groups.focus) {
-      const el = r.status === 'done' ? finished(r,names.get(r.category_id)) : card(r);
+      const el = r.focus_done ? finished(r,names.get(r.category_id)) : card(r);
       el.classList.add('priority');
       nodes.push(el);
     }
@@ -95,6 +137,7 @@ function bindToday({choose, remove, tomorrow}) {
       button.onclick = () => pick(size);
       slot.append(button);
       nodes.push(slot);
+      if (view.recommendations?.length) nodes.push(suggestions(view.recommendations));
     }
     for (const [key,label] of [['due','今天截止'],['overdue','需要关注'],['tomorrow','明天']]) {
       const rows = groups[key];

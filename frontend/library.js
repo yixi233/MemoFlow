@@ -220,6 +220,12 @@ function bindLibrary({api, change, busy, closePanel, resetGestures, confirm, mes
               action === 'empty' ? '回收站已清空' : '已彻底删除');
     });
   }
+  async function finishReplacement(text, filename) {
+    leave();
+    await afterImport();
+    message(text + (filename ? '，原数据库已备份' : ''));
+    if (filename) $('#toast').title = filename;
+  }
   $('#import-open').onclick = () => {
     closePanel();
     change(async () => {
@@ -227,13 +233,11 @@ function bindLibrary({api, change, busy, closePanel, resetGestures, confirm, mes
       if (!plan) return;
       const ok = await confirm('从备份恢复？',
         '导入将用备份快照替换当前本地数据，系统会先自动备份当前数据库。备份失败时将取消恢复。',
-        '备份并恢复',plan);
+        '备份并恢复',{...plan,directAction:'直接恢复',
+          warning:'将用 JSON 快照替换当前全部分类和备忘。本次不生成本地备份，操作完成后无法撤回。'});
       if (!ok) { await api().cancel_import(plan.token); return; }
-      const backup = await api().confirm_import(plan.token);
-      leave();
-      await afterImport();
-      message('已恢复 ' + plan.items + ' 条备忘，原数据库已备份');
-      $('#toast').title = backup;
+      const filename = await api().confirm_import(plan.token,ok.backup);
+      await finishReplacement('已恢复 ' + plan.items + ' 条备忘',filename);
     });
   };
   $('#reset-open').onclick = () => {
@@ -242,13 +246,11 @@ function bindLibrary({api, change, busy, closePanel, resetGestures, confirm, mes
       const plan = await api().prepare_reset();
       const ok = await confirm('初始化数据库？',
         '将清空全部分类、备忘、步骤与回收站，并恢复为初始 4 个分类和 3 张新手引导卡。系统会先自动备份当前数据库，备份失败时将取消操作。外观与桌面设置保持不变。',
-        '备份并初始化',{...plan,name:'当前本地数据',danger:true});
+        '备份并初始化',{...plan,name:'当前本地数据',danger:true,directAction:'直接初始化',
+          warning:'将清空全部分类、备忘、步骤与回收站，恢复为初始 4 个分类和 3 张新手引导卡。本次不生成本地备份，操作完成后无法撤回。外观与桌面设置保持不变。'});
       if (!ok) return api().cancel_reset(plan.token);
-      const backup = await api().confirm_reset(plan.token);
-      leave();
-      await afterImport();
-      message('数据库已初始化，原数据库已备份');
-      $('#toast').title = backup;
+      const filename = await api().confirm_reset(plan.token,ok.backup);
+      await finishReplacement('数据库已初始化',filename);
     });
   };
   return {search,leave,active:()=>!!page};
